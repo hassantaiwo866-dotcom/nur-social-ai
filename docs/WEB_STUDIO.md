@@ -43,9 +43,21 @@ For production, also set `NUR_APP_ACCESS_USER` and a random `NUR_APP_ACCESS_PASS
 - Exact-dimension PNG export for square, portrait and landscape formats.
 - Input/output validation, bounded prompts, server-side credentials and production access gate.
 
+## Private production workflow
+
+- `.github/workflows/studio-production.yml` accepts a four-scene Studio storyboard through a manual workflow dispatch.
+- `studio_story_adapter.py` validates and converts the Studio schema to the existing Python renderer schema.
+- The Studio production API dispatches and polls the workflow using a repository-scoped `NUR_GITHUB_TOKEN`; it proxies the private ZIP artifact back to the browser.
+- The runner uses existing GitHub Actions secrets for Gemini, Groq and Cloudflare. Provider keys are not sent to the browser or copied into local `.env.local`.
+- `NUR_STRICT_AI_MEDIA=true` requires Cloudflare AI character-reference and all four scene images. It fails rather than silently using local illustration or stock imagery.
+- The first scene image is reused for the campaign poster so the job stays within the five-image Cloudflare per-run cap.
+- The workflow uses FFmpeg for motion/assembly. Agnes AI video motion is disabled pending separate pricing/access verification; this is not yet an all-scenes AI-video model workflow.
+- A private artifact is retained for seven days. It is a review package, not a published post.
+- The local Studio needs a fine-grained `NUR_GITHUB_TOKEN` with Actions read/write permission for this repository to dispatch the workflow and read the artifact.
+
 ## Not yet integrated
 
-- The AI storyboard is not yet submitted as a job to the Python video renderer from the Studio.
+- The Creative Director storyboard can now be submitted to the Python renderer through the private GitHub Actions workflow.
 - The Studio does not yet display production job status, scene previews, manifests or downloadable finished videos.
 - No persistent project library, user accounts, database, multi-tenant permissions or cloud asset storage.
 - No public social publishing or scheduling.
