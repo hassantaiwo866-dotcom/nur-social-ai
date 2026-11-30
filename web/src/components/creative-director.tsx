@@ -44,8 +44,8 @@ export default function CreativeDirector() {
     setCopied(true); window.setTimeout(() => setCopied(false), 1800);
   }
 
-  async function producePrivateReview() {
-    if (!blueprint || productionBusy) return;
+  async function producePrivateReview(useBlueprint: boolean) {
+    if ((useBlueprint && !blueprint) || (!useBlueprint && brief.trim().length < 8) || productionBusy) return;
     setProductionBusy(true);
     setProductionError("");
     setProduction(null);
@@ -53,7 +53,7 @@ export default function CreativeDirector() {
       const started = await fetch("/api/production", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ blueprint })
+        body: JSON.stringify(useBlueprint ? { blueprint } : { brief, audience })
       });
       const startData = await started.json();
       if (!started.ok) throw new Error(startData.error || "Could not queue production.");
@@ -88,8 +88,16 @@ export default function CreativeDirector() {
       </div>
       <div className="grid gap-4 lg:grid-cols-[1fr_220px]">
         <div><label className="mb-2 block text-xs font-medium text-white/70">What should this film communicate?</label><textarea className="field min-h-28 resize-y text-sm leading-6" maxLength={1800} value={brief} onChange={event => setBrief(event.target.value)} placeholder="Describe the human insight, topic, campaign objective or story idea. The AI director will develop the narrative and visual treatment..." /><label className="mb-2 mt-4 block text-xs font-medium text-white/70">Audience</label><input className="field text-sm" maxLength={300} value={audience} onChange={event => setAudience(event.target.value)} /></div>
-        <div><label className="mb-2 block text-xs font-medium text-white/70">Target duration</label><div className="grid grid-cols-3 gap-2 lg:grid-cols-1">{["30", "45", "60"].map(value => <button key={value} onClick={() => setDuration(value)} className={`rounded-xl border px-3 py-3 text-xs transition ${duration === value ? "border-violet-300/40 bg-violet-300/[.09] text-violet-100" : "border-white/[.08] text-white/50"}`}>{value} seconds</button>)}</div><button className="primary-btn mt-4 w-full" disabled={busy || brief.trim().length < 8} onClick={direct}>{busy ? <LoaderCircle size={15} className="animate-spin" /> : <Sparkles size={15} />}{busy ? "Directing film..." : "Create film blueprint"}</button></div>
+        <div><label className="mb-2 block text-xs font-medium text-white/70">Target duration</label><div className="grid grid-cols-3 gap-2 lg:grid-cols-1">{["30", "45", "60"].map(value => <button key={value} onClick={() => setDuration(value)} className={`rounded-xl border px-3 py-3 text-xs transition ${duration === value ? "border-violet-300/40 bg-violet-300/[.09] text-violet-100" : "border-white/[.08] text-white/50"}`}>{value} seconds</button>)}</div><button className="primary-btn mt-4 w-full" disabled={busy || brief.trim().length < 8} onClick={direct}>{busy ? <LoaderCircle size={15} className="animate-spin" /> : <Sparkles size={15} />}{busy ? "Directing film..." : "Create film blueprint"}</button><button className="ghost-btn mt-2 w-full" disabled={productionBusy || brief.trim().length < 8} onClick={() => producePrivateReview(false)}>{productionBusy ? <LoaderCircle size={15} className="animate-spin" /> : <Clapperboard size={15} />}Generate & produce with connected AI</button><p className="mt-2 text-[10px] leading-4 text-white/40">Uses Gemini, Groq and Cloudflare credentials already stored in GitHub Actions. No local AI provider keys required.</p></div>
       </div>
+      {(production || productionError) && <div className="mt-4 rounded-xl border border-emerald-200/15 bg-emerald-200/[.04] p-4">
+        {production && <div className="flex flex-wrap items-center gap-3 text-xs">
+          <span className="text-emerald-100/80">Production status: {production.status}{production.conclusion ? ` · ${production.conclusion}` : ""}</span>
+          {production.url && <a className="text-violet-200 underline underline-offset-4" href={production.url} target="_blank" rel="noreferrer">Open GitHub run</a>}
+          {production.status === "completed" && production.conclusion === "success" && <a className="rounded-lg bg-emerald-200 px-3 py-2 font-semibold text-[#06251B]" href={`/api/production/artifact?requestId=${encodeURIComponent(production.requestId)}`}>Download review package</a>}
+        </div>}
+        {productionError && <p role="alert" className="text-xs text-red-200">{productionError}</p>}
+      </div>}
       {error && <p role="alert" className="mt-4 text-xs text-red-200">{error}</p>}
       {blueprint && <div className="mt-7 border-t border-white/[.08] pt-6">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start"><div><div className="eyebrow mb-2">DIRECTOR'S TREATMENT</div><h3 className="text-2xl font-semibold tracking-tight">{blueprint.title}</h3><p className="mt-2 max-w-3xl text-sm leading-6 text-white/60">{blueprint.creative_concept}</p></div><button className="ghost-btn shrink-0 text-xs" onClick={copyBlueprint}>{copied ? <Check size={14} /> : <Copy size={14} />}{copied ? "Copied blueprint" : "Copy production JSON"}</button></div>
@@ -98,15 +106,9 @@ export default function CreativeDirector() {
         <div className="mt-5 rounded-xl border border-emerald-200/15 bg-emerald-200/[.04] p-4">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div><div className="eyebrow mb-1">PRIVATE PRODUCTION</div><p className="text-xs leading-5 text-white/65">Submit this storyboard to GitHub Actions. The existing Gemini, Groq and Cloudflare secrets are used on the runner; no public post is created.</p></div>
-            <button className="primary-btn shrink-0" disabled={productionBusy} onClick={producePrivateReview}>{productionBusy ? <LoaderCircle size={15} className="animate-spin" /> : <Clapperboard size={15} />}{productionBusy ? "Producing review..." : "Produce private review video"}</button>
+            <button className="primary-btn shrink-0" disabled={productionBusy} onClick={() => producePrivateReview(true)}>{productionBusy ? <LoaderCircle size={15} className="animate-spin" /> : <Clapperboard size={15} />}{productionBusy ? "Producing review..." : "Produce private review video"}</button>
           </div>
           <p className="mt-3 text-[10px] leading-4 text-white/40">AI-only scene imagery uses up to five Cloudflare image requests. The current workflow assembles the generated scenes with FFmpeg motion; Agnes AI video motion is deliberately disabled pending separate price and access verification. Human review is required before publishing.</p>
-          {production && <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
-            <span className="text-emerald-100/80">Status: {production.status}{production.conclusion ? ` · ${production.conclusion}` : ""}</span>
-            {production.url && <a className="text-violet-200 underline underline-offset-4" href={production.url} target="_blank" rel="noreferrer">Open GitHub run</a>}
-            {production.status === "completed" && production.conclusion === "success" && <a className="rounded-lg bg-emerald-200 px-3 py-2 font-semibold text-[#06251B]" href={`/api/production/artifact?requestId=${encodeURIComponent(production.requestId)}`}>Download review package</a>}
-          </div>}
-          {productionError && <p role="alert" className="mt-3 text-xs text-red-200">{productionError}</p>}
         </div>
       </div>}
     </section>
