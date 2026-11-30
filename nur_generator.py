@@ -865,6 +865,11 @@ def run_qa(image_path, video_path, plan):
     }
     if len(scenes) != 4 or len(visual_prompts) != 4:
         failures.append("Video scenes must contain four distinct visual prompts.")
+    video = plan.get("video", {})
+    if video.get("story_mode") != "original_character_story" or video.get("visual_source_policy") != "original_only":
+        failures.append("Story video must use original-character-only visual sourcing.")
+    if any(scene.get("visual_asset_type") != "original_character_scene" for scene in scenes):
+        failures.append("Story scene contains a non-original visual source policy.")
 
     harmful_terms = [
         "pathetic", "loser", "worthless", "lazy",
