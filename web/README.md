@@ -24,7 +24,7 @@ See [the repository web studio guide](../docs/WEB_STUDIO.md) for architecture, v
 
 ## Private production from the Studio
 
-The Studio can submit either a reviewed four-scene storyboard or a campaign brief to the private GitHub Actions workflow. When a brief is submitted, Gemini/Groq generate the editorial plan on the Actions runner. The workflow uses the repository's existing Gemini, Groq and Cloudflare Actions secrets, then uploads a private review package. It never publishes to social platforms.
+The Studio dispatches the existing `nur_schedule.yml` workflow (already present on the default branch) against `development`, submitting either a reviewed four-scene storyboard or a campaign brief. When a brief is submitted, Gemini/Groq generate the editorial plan on the Actions runner. The workflow uses the repository's existing Gemini, Groq and Cloudflare Actions secrets, then uploads a private review package. It never publishes to social platforms.
 
 For this bridge, create a fine-grained personal access token scoped only to `hassantaiwo866-dotcom/nur-social-ai` with **Actions: Read and write** repository permission. Add it as `NUR_GITHUB_TOKEN` in your local `.env.local`. This token is not an AI provider key; it only dispatches the workflow and reads its status/artifact. Do not paste it into chat or commit it.
 
