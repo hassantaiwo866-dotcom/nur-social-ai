@@ -48,6 +48,17 @@ class ProductionReliabilityTests(unittest.TestCase):
             self.assertNotIn(secret, serialized)
         self.assertIn("[REDACTED]", serialized)
 
+    def test_redacts_provider_api_key_headers_and_query_values(self):
+        diagnostic = (
+            "x-api-key: headersecretvalue "
+            "api_key=querysecretvalue "
+            "https://example.test/path?api_key=urlsecretvalue"
+        )
+        cleaned = sanitize_diagnostic_text(diagnostic)
+        for secret in ("headersecretvalue", "querysecretvalue", "urlsecretvalue"):
+            self.assertNotIn(secret, cleaned)
+        self.assertGreaterEqual(cleaned.count("[REDACTED]"), 3)
+
     def test_stage_details_are_sanitised_and_bounded(self):
         manifest = new_run_manifest("test-run")
         update_stage(manifest, "provider", "failed", "api_key=verysecretvalue " + "x" * 800)
