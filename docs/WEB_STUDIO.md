@@ -49,7 +49,7 @@ For a deployed Studio, set `NUR_APP_ACCESS_USER` and a random `NUR_APP_ACCESS_PA
 - The first AI scene image is reused for the campaign poster so the job stays within the five-image Cloudflare per-run cap.
 - FFmpeg assembles AI-generated still scenes with motion, voiceover, overlays and transitions. Agnes AI video motion remains disabled pending separate current-price and access verification; this is not yet an all-scenes AI-video model workflow.
 - A private review artifact is retained for seven days. It is not a published post.
-- The workflow-dispatch entry point is present on the default branch. The Studio production controls are being added in a follow-up change to the still-unmerged Studio work; do not treat the integration as release-ready until CI and a real provider-backed review run pass.
+- The workflow-dispatch entry point is present on the default branch. The Studio production controls are implemented in follow-up PR #40; do not treat the integration as release-ready until CI and a real provider-backed review run pass.
 
 ## Not yet integrated
 - Instant storyboard, copy and image endpoints still need local provider credentials; GitHub-Secrets-backed instant generation is follow-up work.
