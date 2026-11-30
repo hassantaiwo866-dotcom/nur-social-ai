@@ -6,7 +6,7 @@ VISUAL_STYLES = ("cinematic_documentary", "tactile_editorial_collage", "hybrid_d
 
 def scene_defaults_for_beat(scene: dict) -> dict:
     beat = str(scene.get("beat", "")).upper()
-    defaults = {"camera_direction": "Natural cinematic framing; preserve visual clarity.", "movement": "Subtle camera movement only.", "visual_asset_type": "stock_footage_or_photograph", "transition": "soft_cut", "sound_effect": "none"}
+    defaults = {"camera_direction": "Natural cinematic framing; preserve visual clarity.", "movement": "Subtle camera movement only.", "visual_asset_type": "original_character_scene", "transition": "soft_cut", "sound_effect": "none"}
     if "HOOK" in beat:
         defaults.update(camera_direction="Immediate visual detail or human moment; no establishing logo shot.", movement="Purposeful, restrained push-in or movement that earns attention.")
     elif "RE-HOOK" in beat:
