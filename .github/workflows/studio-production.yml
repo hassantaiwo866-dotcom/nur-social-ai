@@ -10,8 +10,14 @@ on:
         required: true
         type: string
       storyboard_json:
-        description: "Validated Creative Director storyboard JSON"
-        required: true
+        description: "Optional validated Creative Director storyboard JSON"
+        required: false
+        default: ""
+        type: string
+      campaign_brief:
+        description: "Campaign brief used by Gemini/Groq when no storyboard JSON is supplied"
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -49,11 +55,24 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
-      - name: Validate and convert Studio storyboard
+      - name: Validate and convert supplied Studio storyboard
+        if: ${{ inputs.storyboard_json != '' }}
         env:
           NUR_STUDIO_BLUEPRINT_JSON: ${{ inputs.storyboard_json }}
           NUR_STUDIO_PLAN_OUTPUT: output/studio_plan.json
-        run: python studio_story_adapter.py
+        run: |
+          python studio_story_adapter.py
+          echo "NUR_STUDIO_PLAN_PATH=output/studio_plan.json" >> "$GITHUB_ENV"
+
+      - name: Validate campaign brief
+        if: ${{ inputs.storyboard_json == '' }}
+        env:
+          NUR_STUDIO_BRIEF: ${{ inputs.campaign_brief }}
+        run: |
+          if [ -z "$NUR_STUDIO_BRIEF" ]; then
+            echo "A storyboard or campaign brief is required."
+            exit 1
+          fi
 
       - name: Generate private AI media review package
         env:
@@ -68,7 +87,7 @@ jobs:
           CLOUDFLARE_MAX_IMAGES_PER_RUN: "5"
           NUR_FREE_ONLY: "true"
           NUR_STRICT_AI_MEDIA: "true"
-          NUR_STUDIO_PLAN_PATH: output/studio_plan.json
+          NUR_STUDIO_BRIEF: ${{ inputs.campaign_brief }}
           NUR_STUDIO_REQUEST_ID: ${{ inputs.request_id }}
           ENABLE_AGNES_VIDEO_GENERATION: "false"
           NUR_APPROVED: ""
@@ -84,5 +103,6 @@ jobs:
             output/nur_post.png
             output/latest_post.json
             output/production_run.json
+            output/studio_storyboard.json
           if-no-files-found: warn
           retention-days: 7
