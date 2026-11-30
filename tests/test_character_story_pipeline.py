@@ -70,6 +70,16 @@ class CharacterStoryPipelineTests(unittest.TestCase):
                     character_story=True,
                 )
 
+    def test_strict_scene_set_does_not_fall_back_to_local_art(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scenes = [{"image_prompt": f"Distinct scene {index}"} for index in range(4)]
+            with self.assertRaisesRegex(RuntimeError, "requires a generated character reference"):
+                generator.generate_consistent_scene_set(
+                    scenes, Path(folder) / "scenes", 540, 960,
+                    reference_image=None, conditioned_generator=None,
+                    allow_fallback=False,
+                )
+
     def test_poster_does_not_spend_provider_image_request(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "ENABLE_CLOUDFLARE_IMAGE_GENERATION": "true",
