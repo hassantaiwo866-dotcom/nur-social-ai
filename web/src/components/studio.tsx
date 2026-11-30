@@ -88,7 +88,7 @@ export default function Studio() {
       } catch (err) {
         if (!cancelled) setProductionStatus(current => current ? { ...current, error: err instanceof Error ? err.message : "Status check failed." } : current);
       }
-      if (!cancelled) timer = window.setTimeout(poll, 5000);
+      if (!cancelled) timer = window.setTimeout(poll, 20_000);
     };
     timer = window.setTimeout(poll, 2500);
     return () => { cancelled = true; if (timer !== undefined) window.clearTimeout(timer); };
