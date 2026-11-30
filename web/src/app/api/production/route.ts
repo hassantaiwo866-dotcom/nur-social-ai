@@ -6,7 +6,7 @@ import { rateLimit } from "@/lib/rate-limit";
 export const runtime = "nodejs";
 
 const REPOSITORY = "hassantaiwo866-dotcom/nur-social-ai";
-const WORKFLOW = "nur_schedule.yml";
+const WORKFLOW = "studio-production.yml";
 const API_ROOT = "https://api.github.com";
 
 function githubHeaders() {
