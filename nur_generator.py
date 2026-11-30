@@ -22,6 +22,8 @@ from visual_providers import generate_gemini_image, search_pixabay_photo, search
 from cloudflare_visuals import generate_klein_image as generate_cloudflare_image
 from visual_prompting import compose_generation_prompt, build_stock_search_query
 from visual_continuity import scene_sequence_direction
+from story_mode import apply_original_story_policy, CHARACTER_ID, CHARACTER_DESCRIPTION
+from character_story_art import render_character_scene, make_reference_thumbnail, reference_fingerprint, generate_consistent_scene_set
 from storytelling import build_audience_connection_direction
 from editorial_quality import evaluate_editorial_plan
 from human_review import build_human_review_checklist
@@ -191,16 +193,57 @@ def discover_gemini_model(api_key, preferred=None, excluded=None):
     return sorted(names)[0]
 
 
+def derive_editorial_topic_slug(plan):
+    """Derive a stable machine slug when a provider omits this non-editorial field."""
+    import re
+    import unicodedata
+
+    graphic = plan.get("graphic") if isinstance(plan.get("graphic"), dict) else {}
+    video = plan.get("video") if isinstance(plan.get("video"), dict) else {}
+    source = video.get("title") or graphic.get("headline") or "nur-editorial"
+    ascii_text = unicodedata.normalize("NFKD", str(source)).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_text.lower()).strip("-")
+    return (slug or "nur-editorial")[:72].strip("-") or "nur-editorial"
+
+
 def discover_groq_model(api_key, preferred=None):
     r=requests.get("https://api.groq.com/openai/v1/models",
         headers={"Authorization":f"Bearer {api_key}"},timeout=30)
     r.raise_for_status()
     names=[_model_name(m) for m in r.json().get("data",[]) if m.get("active",True)]
-    if preferred and preferred in names: return preferred
     if not names: raise RuntimeError("Groq account exposes no active models.")
-    for n in ("llama-3.3-70b-versatile","llama-3.1-8b-instant"):
-        if n in names: return n
-    return sorted(names)[0]
+
+    # Avoid tiny or specialised models for multi-field editorial JSON. They are
+    # often technically available but unreliable at following the production schema.
+    def suitable(name):
+        lowered = name.lower()
+        if any(token in lowered for token in ("allam", "whisper", "guard", "embedding", "7b", "8b", "11b")):
+            return False
+        return (
+            "gpt-oss" in lowered
+            or any(size in lowered for size in ("20b", "32b", "70b", "90b", "120b"))
+        )
+
+    if preferred and preferred in names and suitable(preferred):
+        return preferred
+
+    priorities = (
+        "openai/gpt-oss-120b",
+        "llama-3.3-70b-versatile",
+        "qwen/qwen3-32b",
+        "openai/gpt-oss-20b",
+    )
+    for candidate in priorities:
+        if candidate in names and suitable(candidate):
+            return candidate
+
+    capable = sorted(name for name in names if suitable(name))
+    if capable:
+        return capable[0]
+    raise RuntimeError(
+        "Groq exposes no suitable editorial model (requires a capable general-purpose model; "
+        "small 7B/8B and specialised models are excluded)."
+    )
 
 
 def provider_error(response):
@@ -323,36 +366,56 @@ def _generate_local_illustration(prompt, width, height, destination):
     return Path(destination)
 
 
-def generate_photo(prompt,width,height,destination,scene=None):
-    """Use composed visual prompts, then existing licensed fallbacks."""
+def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True,allow_cloudflare=True,reference_images=None,character_story=False):
+    """Generate imagery; strict Studio jobs never downgrade to local or stock art."""
     destination = Path(destination)
     scene = scene if isinstance(scene, dict) else {}
+    strict_ai = os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes")
     generation_prompt = compose_generation_prompt(
         prompt,
         camera_direction=scene.get("camera_direction", ""),
         movement=scene.get("movement", ""),
         beat=scene.get("beat", ""),
         sequence_direction=scene.get("sequence_direction", ""),
+        character_direction=scene.get("character_direction", CHARACTER_DESCRIPTION if character_story else ""),
+        composition=scene.get("composition", "full_frame"),
+        depth_treatment=scene.get("depth_treatment", "natural_cinematic"),
     )
     stock_query = build_stock_search_query(
         prompt, narration=scene.get("voiceover", "")
     )
-    if os.getenv("ENABLE_CLOUDFLARE_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes"):
+    cloudflare_enabled = os.getenv("ENABLE_CLOUDFLARE_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes")
+    if strict_ai and (not allow_cloudflare or not cloudflare_enabled or (character_story and not reference_images)):
+        raise RuntimeError("Strict AI media mode requires an enabled Cloudflare image provider and character reference.")
+    if (allow_cloudflare and cloudflare_enabled
+            and (not character_story or reference_images)):
         try:
-            print("Generating an original image with Cloudflare Workers AI (free-plan guarded)...")
-            path = generate_cloudflare_image(generation_prompt, destination, width=max(512, width), height=max(512, height))
+            print("Generating an original character scene with reference conditioning (Cloudflare Workers AI)...")
+            path = generate_cloudflare_image(
+                generation_prompt, destination, width=max(512, width), height=max(512, height),
+                reference_images=reference_images or [],
+            )
             ASSET_ATTRIBUTIONS.append({
                 "provider": "Cloudflare Workers AI",
                 "model": "@cf/black-forest-labs/flux-2-klein-4b",
                 "asset_id": path.name, "creator": "AI-generated", "source_page": None,
                 "license": "FLUX.2 Klein 4B; review applicable model licence",
                 "license_url": "https://developers.cloudflare.com/workers-ai/models/flux-2-klein-4b/",
-                "media_type": "ai_generated_image", "review_required": True,
+                "media_type": "ai_generated_image", "character_id": CHARACTER_ID if character_story else None,
+                "reference_conditioned": bool(reference_images), "scene_index": scene.get("scene_index"),
+                "review_required": True,
             })
             return enhance_photo(path)
         except Exception as exc:
-            print(f"Cloudflare image generation unavailable; using existing fallbacks: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
-    if (os.getenv("NUR_FREE_ONLY", "true").strip().lower() in ("0", "false", "no")
+            print(f"Cloudflare image generation unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
+            if strict_ai:
+                raise RuntimeError("Strict AI media mode stopped because Cloudflare image generation failed.") from None
+            if character_story and reference_images:
+                raise RuntimeError("Reference-conditioned scene generation failed; refusing mixed visual continuity.") from None
+    if strict_ai:
+        raise RuntimeError("Strict AI media mode refuses local illustration, stock imagery and provider downgrade.")
+    if (not character_story
+            and os.getenv("NUR_FREE_ONLY", "true").strip().lower() in ("0", "false", "no")
             and os.getenv("ENABLE_GEMINI_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes")):
         try:
             print("Generating an original scene image with Gemini (paid mode explicitly enabled)...")
@@ -360,7 +423,7 @@ def generate_photo(prompt,width,height,destination,scene=None):
             return enhance_photo(path)
         except Exception as exc:
             print(f"Gemini image generation unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
-    if os.getenv("PIXABAY_API_KEY", "").strip():
+    if allow_stock and os.getenv("PIXABAY_API_KEY", "").strip():
         try:
             print("Searching Pixabay for a licensed editorial photograph...")
             path = search_pixabay_photo(
@@ -374,14 +437,24 @@ def generate_photo(prompt,width,height,destination,scene=None):
             return enhance_photo(path)
         except Exception as exc:
             print(f"Pixabay photo search unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
-    import re
-    query = stock_query
-    try:
-        path = _search_commons(query,width,height,destination)
-    except Exception as exc:
-        print(f"Wikimedia Commons unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
-        print("Using original Nūr editorial illustration fallback; this is not a photograph.")
-        path = _generate_local_illustration(prompt,width,height,destination)
+    if allow_stock:
+        try:
+            path = _search_commons(stock_query,width,height,destination)
+        except Exception as exc:
+            print(f"Wikimedia Commons unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
+            print("Using original Nūr editorial illustration fallback; this is not a photograph.")
+            path = (_generate_local_illustration(prompt,width,height,destination) if not character_story else
+                    render_character_scene(prompt,width,height,destination,scene_index=int(scene.get("scene_index",0))))
+    else:
+        print("Stock sources disabled for original character-story mode; using original recurring-character artwork.")
+        path = render_character_scene(prompt,width,height,destination,scene_index=int(scene.get("scene_index",0)))
+        ASSET_ATTRIBUTIONS.append({
+            "provider":"Nūr Social AI local character illustrator",
+            "asset_id":reference_fingerprint(path)[:16], "creator":"Generated locally by Nūr Social AI",
+            "source_page":None, "license":"Original generated artwork", "license_url":None,
+            "media_type":"original_character_illustration", "character_id":CHARACTER_ID,
+            "scene_index":scene.get("scene_index"), "reference_conditioned":False,
+        })
     return enhance_photo(path)
 
 
@@ -414,15 +487,27 @@ video must contain a title and exactly four scenes.
 Each scene must contain beat, voiceover, on_screen_text, image_prompt, camera_direction, movement, visual_asset_type, transition and sound_effect.
 Use Hook/Open Loop in scene 1, Development in scene 2, Re-hook in scene 3, and Payoff in scene 4.
 Add video.visual_style selected from cinematic_documentary, tactile_editorial_collage, or hybrid_documentary_collage.
-Default to calm premium cinematic documentary with restrained tactile accents. Scene prompts must describe actual footage/image content, not graphics.
+Use original_character_story mode: all four scenes follow one recurring fictional lead. Do not use stock footage or stock-photo fallbacks. Build a coherent beginning, tension, turning point and practical resolution. Scene prompts must describe original scene action.
 Make the four visual scenes noticeably different, realistic and cinematic. Avoid generic gradients, empty green backgrounds and abstract shapes.
 {build_audience_connection_direction()}
 """
 
+    campaign_brief = os.environ.get("NUR_STUDIO_BRIEF", "").strip()
+    if campaign_brief:
+        user_prompt += (
+            "\nSTUDIO CAMPAIGN BRIEF (follow this direction while preserving Nūr's safety and brand rules):\n"
+            + sanitize_diagnostic_text(campaign_brief, 1800)
+            + "\nUse the brief to shape the story, audience insight, scene actions, cinematography, lighting, sound and practical payoff.\n"
+        )
+
     def validate_plan(plan):
-        plan = complete_missing_captions(plan)
         if not isinstance(plan, dict):
             raise ValueError("Editorial response must be a JSON object.")
+        # topic_slug is derived metadata, not creative content. Repair its omission
+        # deterministically instead of rejecting an otherwise complete provider plan.
+        if not isinstance(plan.get("topic_slug"), str) or not plan.get("topic_slug", "").strip():
+            plan["topic_slug"] = derive_editorial_topic_slug(plan)
+        plan = complete_missing_captions(plan)
         required = ("topic_slug", "pillar_label", "graphic", "caption_image", "video", "caption_video")
         for key in required:
             if key not in plan:
@@ -449,6 +534,7 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
             scene["beat"] = canonical_beats[scene_index]
             for field, value in scene_defaults_for_beat(scene).items():
                 scene.setdefault(field, value)
+        plan["video"] = apply_original_story_policy(plan["video"])
         visual_prompts = {
             " ".join(str(scene["image_prompt"]).lower().split())
             for scene in scenes
@@ -489,6 +575,18 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
             "caption_video": "You do not need to solve everything at once. Pause, understand what you need, and take one constructive step.\n\n#SelfControl #Recovery #PersonalGrowth #Nūr",
         }
 
+    studio_plan_path = os.environ.get("NUR_STUDIO_PLAN_PATH", "").strip()
+    if studio_plan_path:
+        try:
+            studio_plan = json.loads(Path(studio_plan_path).read_text(encoding="utf-8"))
+            validated = validate_plan(studio_plan)
+            print("Using the validated AI Creative Director storyboard supplied by Nūr Studio.")
+            return validated
+        except Exception as error:
+            raise RuntimeError(
+                f"Studio storyboard validation failed: {sanitize_diagnostic_text(error, 300)}"
+            ) from None
+
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
     providers = []
@@ -504,16 +602,27 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
                 preferred = os.environ.get("GEMINI_MODEL", "").strip() or None
                 model = discover_gemini_model(gemini_key, preferred)
                 print(f"Gemini selected available model: {model}")
-                response = requests.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
-                    json={
-                        "systemInstruction": {"parts": [{"text": system_prompt}]},
-                        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                        "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
-                    },
-                    timeout=(45, 60),
-                )
+                gemini_payload = {
+                    "systemInstruction": {"parts": [{"text": system_prompt}]},
+                    "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                    "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
+                }
+                response = None
+                for attempt in range(3):
+                    response = requests.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                        headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
+                        json=gemini_payload,
+                        timeout=(45, 60),
+                    )
+                    if response.status_code not in (429, 500, 502, 503, 504) or attempt == 2:
+                        break
+                    delay = 2 ** attempt
+                    print(
+                        f"Gemini returned transient HTTP {response.status_code}; "
+                        f"retrying in {delay}s (attempt {attempt + 2}/3)."
+                    )
+                    time.sleep(delay)
                 if not response.ok: raise RuntimeError(provider_error(response))
                 raw = response.json()["candidates"][0]["content"]["parts"][0]["text"]
             else:
@@ -548,6 +657,8 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         except Exception as error:
             print(f"{provider.title()} failed: {type(error).__name__}: {sanitize_diagnostic_text(error, 300)}")
 
+    if os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes"):
+        raise RuntimeError("Strict AI media mode: all configured editorial AI providers failed; no local fallback is permitted.")
     if providers:
         print("All AI providers failed. Using the built-in editorial fallback.")
     else:
@@ -845,6 +956,14 @@ def run_qa(image_path, video_path, plan):
     }
     if len(scenes) != 4 or len(visual_prompts) != 4:
         failures.append("Video scenes must contain four distinct visual prompts.")
+    video = plan.get("video", {})
+    if video.get("story_mode") == "original_character_story":
+        if video.get("visual_source_policy") != "original_only":
+            failures.append("Story video must use original-character-only visual sourcing.")
+        if any(scene.get("visual_asset_type") != "original_character_scene" for scene in scenes):
+            failures.append("Story scene contains a non-original visual source policy.")
+        if any(item.get("media_type") in ("stock_video", "stock_photograph") for item in ASSET_ATTRIBUTIONS):
+            failures.append("Stock media was recorded in an original-character story run.")
 
     harmful_terms = [
         "pathetic", "loser", "worthless", "lazy",
@@ -876,7 +995,7 @@ def run_qa(image_path, video_path, plan):
 
 
 async def run_pipeline():
-    run_id = f"run_{int(time.time())}"
+    run_id = os.getenv("NUR_STUDIO_REQUEST_ID", "").strip() or f"run_{int(time.time())}"
     run_manifest = new_run_manifest(run_id)
     manifest_path = OUTPUT / "production_run.json"
     save_run_manifest(manifest_path, run_manifest)
@@ -901,6 +1020,7 @@ async def run_pipeline():
     print("1. Creating editorial plan...")
 
     plan = generate_editorial_plan(brand, history)
+    save_json(OUTPUT / "studio_storyboard.json", plan)
     editorial_quality = evaluate_editorial_plan(plan)
     update_stage(run_manifest, "editorial_plan", "completed", "Editorial plan created and scored")
     save_run_manifest(manifest_path, run_manifest)
@@ -915,6 +1035,15 @@ async def run_pipeline():
             print(f"- {warning}")
     ASSET_ATTRIBUTIONS.clear()
     _USED_ASSET_IDS.clear()
+    run_manifest["story_mode"] = {
+        "mode": "original_character_story",
+        "visual_source_policy": "original_only",
+        "character_id": CHARACTER_ID,
+        "character_description": CHARACTER_DESCRIPTION,
+        "reference_status": "pending",
+        "stock_assets_permitted": False,
+    }
+    save_run_manifest(manifest_path, run_manifest)
 
     with tempfile.TemporaryDirectory(
         prefix="nur_media_"
@@ -924,34 +1053,108 @@ async def run_pipeline():
 
         update_stage(run_manifest, "image_generation", "started")
         save_run_manifest(manifest_path, run_manifest)
-        print("2. Generating editorial photograph...")
+        print("2. Preparing recurring character reference...")
+        character_reference = None
+        strict_ai = os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes")
+        cloudflare_enabled = os.getenv("ENABLE_CLOUDFLARE_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes")
+        if strict_ai and not cloudflare_enabled:
+            raise RuntimeError("Strict AI media mode requires ENABLE_CLOUDFLARE_IMAGE_GENERATION=true.")
+        if cloudflare_enabled:
+            try:
+                raw_reference = temp / "character_reference_raw.png"
+                generate_cloudflare_image(
+                    "Create one clean, front-facing character identity reference portrait. "
+                    + CHARACTER_DESCRIPTION
+                    + " Neutral warm studio background, head and upper torso visible, natural expression, no text, no collage.",
+                    raw_reference, width=512, height=512,
+                )
+                character_reference = make_reference_thumbnail(raw_reference, temp / "character_reference.jpg")
+                run_manifest["story_mode"]["reference_status"] = "cloudflare_klein_reference_ready"
+                run_manifest["story_mode"]["reference_sha256"] = reference_fingerprint(character_reference)
+                ASSET_ATTRIBUTIONS.append({
+                    "provider":"Cloudflare Workers AI", "model":"@cf/black-forest-labs/flux-2-klein-4b",
+                    "asset_id":reference_fingerprint(character_reference)[:16], "creator":"AI-generated character reference",
+                    "source_page":None, "license":"FLUX.2 Klein 4B; review applicable model licence",
+                    "license_url":"https://developers.cloudflare.com/workers-ai/models/flux-2-klein-4b/",
+                    "media_type":"character_reference", "character_id":CHARACTER_ID,
+                    "reference_dimensions":"under_512x512", "review_required":True,
+                })
+            except Exception as exc:
+                if strict_ai:
+                    raise RuntimeError("Strict AI media mode could not create the character reference; stopping without fallback.") from None
+                print(f"Character reference generation unavailable; using original illustrated fallback: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
+                character_reference = None
+        else:
+            run_manifest["story_mode"]["reference_status"] = "local_consistent_illustration_fallback"
+        save_run_manifest(manifest_path, run_manifest)
+        print("3. Preparing the original character-led poster from the first AI scene...")
 
-        graphic_photo = generate_photo(
-            plan["graphic"]["photo_prompt"],
-            872,
-            440,
-            temp / "graphic_photo.jpg",
-        )
+        graphic_photo = None
+        if not strict_ai:
+            graphic_photo = generate_photo(
+                plan["graphic"]["photo_prompt"],
+                872,
+                440,
+                temp / "graphic_photo.jpg",
+                allow_stock=False,
+                allow_cloudflare=False,
+                character_story=True,
+            )
 
         update_stage(run_manifest, "image_generation", "completed")
         save_run_manifest(manifest_path, run_manifest)
-        update_stage(run_manifest, "graphic_render", "started")
-        save_run_manifest(manifest_path, run_manifest)
-        print("3. Building editorial graphic...")
-
-        image_path = OUTPUT / "nur_post.png"
-
-        build_editorial_graphic(
-            plan,
-            image_path,
-            graphic_photo,
-        )
-
-        update_stage(run_manifest, "graphic_render", "completed")
-        save_run_manifest(manifest_path, run_manifest)
         update_stage(run_manifest, "scene_rendering", "started")
         save_run_manifest(manifest_path, run_manifest)
-        print("4. Producing cinematic scenes...")
+        print("4. Preparing a consistent four-scene character sequence...")
+
+        scene_asset_start = len(ASSET_ATTRIBUTIONS)
+
+        def _conditioned_scene(scene, index, destination, reference):
+            scene_context = dict(scene)
+            scene_context["sequence_direction"] = scene_sequence_direction(index, len(plan["video"]["scenes"]))
+            scene_context["scene_index"] = index
+            return generate_photo(
+                scene["image_prompt"], WIDTH, HEIGHT, destination,
+                scene=scene_context, allow_stock=False, allow_cloudflare=True,
+                reference_images=[reference], character_story=True,
+            )
+
+        scene_set = generate_consistent_scene_set(
+            plan["video"]["scenes"], temp / "story_scenes", WIDTH, HEIGHT,
+            reference_image=character_reference,
+            conditioned_generator=_conditioned_scene if character_reference else None,
+            allow_fallback=not strict_ai,
+        )
+        if scene_set["source"] == "local_illustration":
+            # Discard partial AI-scene provenance if even one conditioned scene failed.
+            del ASSET_ATTRIBUTIONS[scene_asset_start:]
+            for index, scene in enumerate(plan["video"]["scenes"]):
+                ASSET_ATTRIBUTIONS.append({
+                    "provider":"Nūr Social AI local character illustrator",
+                    "asset_id":reference_fingerprint(scene_set["images"][index])[:16],
+                    "creator":"Generated locally by Nūr Social AI",
+                    "source_page":None, "license":"Original generated artwork", "license_url":None,
+                    "media_type":"original_character_illustration", "character_id":CHARACTER_ID,
+                    "scene_index":index, "reference_conditioned":False,
+                })
+            if character_reference:
+                run_manifest["story_mode"]["reference_status"] = "generated_but_scene_conditioning_failed"
+            else:
+                run_manifest["story_mode"]["reference_status"] = "local_consistent_illustration_fallback"
+        run_manifest["story_mode"]["scene_visual_source"] = scene_set["source"]
+        run_manifest["story_mode"]["scene_fallback_reason"] = scene_set["fallback_reason"]
+        save_run_manifest(manifest_path, run_manifest)
+
+        if strict_ai:
+            # Reuse the first generated scene for the poster: no sixth image request.
+            graphic_photo = scene_set["images"][0]
+        update_stage(run_manifest, "graphic_render", "started")
+        save_run_manifest(manifest_path, run_manifest)
+        print("5. Building editorial graphic...")
+        image_path = OUTPUT / "nur_post.png"
+        build_editorial_graphic(plan, image_path, graphic_photo)
+        update_stage(run_manifest, "graphic_render", "completed")
+        save_run_manifest(manifest_path, run_manifest)
 
         segments = []
         for index, scene in enumerate(
@@ -960,9 +1163,11 @@ async def run_pipeline():
             print(f"Scene {index + 1}/4")
 
             clip = None
-            if os.getenv("PIXABAY_API_KEY", "").strip():
+            if (plan["video"].get("visual_source_policy") != "original_only"
+                    and scene.get("visual_asset_type") == "licensed_stock_video"
+                    and os.getenv("PIXABAY_API_KEY", "").strip()):
                 try:
-                    print("Searching for real portrait video footage...")
+                    print("Searching for explicitly approved licensed footage...")
                     clip = search_pixabay_video(
                         build_stock_search_query(
                             scene["image_prompt"], narration=scene.get("voiceover", "")
@@ -981,17 +1186,7 @@ async def run_pipeline():
             frame = None
             overlay = None
             if clip is None:
-                scene_with_continuity = dict(scene)
-                scene_with_continuity["sequence_direction"] = scene_sequence_direction(
-                    index, len(plan["video"]["scenes"])
-                )
-                photo = generate_photo(
-                    scene["image_prompt"],
-                    WIDTH,
-                    HEIGHT,
-                    temp / f"scene_{index}.jpg",
-                    scene=scene_with_continuity,
-                )
+                photo = scene_set["images"][index]
                 frame = build_scene_frame(
                     photo,
                     scene,

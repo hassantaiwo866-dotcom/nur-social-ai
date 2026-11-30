@@ -13,7 +13,7 @@ The strategy combines the previously selected visual ideas with the latest decis
 2. **Bento-grid and modular composition** organise information into purposeful visual modules. In video these may become animated panels, split compositions, sequential cards or modular editorial layouts—not merely screenshots of an app interface.
 3. **3D glassmorphism and tactile surrealism** add selective depth, dimensional objects, translucent surfaces and carefully chosen visual metaphors. Use only when they clarify or strengthen the story.
 4. **Brutalist and hyperbold typography** creates decisive editorial hierarchy, strong hooks and readable key statements. Typography must remain legible on a phone and must not obscure faces or important action.
-5. **Balanced stock footage** uses real footage when it is the most truthful and useful way to show a scene, while making room for original generated imagery, designed motion graphics and mixed-media treatments.
+5. **Original story visuals** create scenes specifically for the narrative. Character-led story mode never uses stock footage or stock photographs; licensed stock remains available only to a separately selected editorial format.
 6. **Consistent character continuity** preserves a character's recognisable identity and visual details across scenes whenever a story uses a recurring character.
 
 Do not force all six elements into every scene. The visual director should choose the treatment that best serves the story.
@@ -30,9 +30,9 @@ Do not force all six elements into every scene. The visual director should choos
 
 ## 3. Balanced visual-source policy
 
-Stock footage is neither the automatic default nor something to avoid categorically.
+The source policy depends on the selected format. Original character-story mode is strictly stock-free. The separate editorial/documentary format may choose a source per scene.
 
-Choose the source per scene:
+For editorial/documentary format, choose the source per scene:
 
 | Source | Use when | Guardrails |
 |---|---|---|
@@ -41,7 +41,7 @@ Choose the source per scene:
 | Original motion graphics / 2D or 3D design | Explaining a process, visualising an abstract idea, or creating a distinctive transition or metaphor | Keep the design purposeful, readable and visually connected to the film |
 | Hybrid composition | Real footage benefits from a designed information layer or a restrained surreal/editorial element | Preserve the source scene's integrity; overlays must not mislead or hide important action |
 
-The editorial plan should select a preferred source type for each scene and allow a documented fallback. A fallback must not silently turn a character-led scene into unrelated stock footage. If a suitable source is unavailable, use an honest designed visual or revise the scene.
+The editorial plan should select a preferred source type for each scene and allow a documented fallback. A fallback must not silently turn a character-led story scene into unrelated stock footage. In original character-story mode, use reference-conditioned original scenes or the deterministic recurring-character illustration fallback; never use stock. If a suitable original scene cannot be created, report the failure and require review.
 
 All external assets must retain available provider, asset ID, creator, source page and licence metadata. Human review remains mandatory. Do not add a paid provider or make a paid request without explicit approval and a verified cost configuration.
 
@@ -171,3 +171,8 @@ A pilot video should pass all of the following before the redesign is considered
 - Human review confirms story relevance, visual quality, rights, privacy and Nūr's non-shaming philosophy.
 
 **Completion rule:** passing unit tests is necessary but insufficient. The revised visual system is not complete until a fresh rendered pilot has been reviewed and accepted.
+
+
+## Nūr original character-story mode implementation
+
+The current generator selects `original_character_story` by default. It uses one stable fictional lead ID, a canonical appearance brief and no stock fallback. When Cloudflare FLUX.2 Klein is explicitly enabled and free-plan confirmation succeeds, one character portrait reference is generated, resized below 512×512, fingerprinted and passed to all four scene requests. This consumes the existing maximum of five image requests per run. The supporting poster is rendered locally so it does not consume a sixth request. When reference-conditioned generation is unavailable, a deterministic local illustrator renders the same character design across four story-specific settings and poses. This is original artwork, not photography and not a guarantee of photorealistic identity. The run manifest and asset records disclose which path was used. Human review remains mandatory.

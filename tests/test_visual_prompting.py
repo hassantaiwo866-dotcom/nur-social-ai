@@ -20,6 +20,16 @@ class VisualPromptingTests(unittest.TestCase):
         self.assertIn("Story continuity direction:", prompt)
         self.assertIn("same visual world", prompt)
 
+    def test_generation_prompt_adds_character_composition_and_depth_direction(self):
+        prompt = compose_generation_prompt(
+            "The same lead places his phone on a desk.",
+            character_direction="Same adult lead, forest-green overshirt and ivory shirt.",
+            composition="over_shoulder", depth_treatment="soft_depth",
+        )
+        self.assertIn("over-the-shoulder", prompt)
+        self.assertIn("gentle foreground and background separation", prompt)
+        self.assertIn("forest-green overshirt", prompt)
+
     def test_generation_prompt_rejects_empty_subject(self):
         with self.assertRaisesRegex(ValueError, "visual subject"):
             compose_generation_prompt("  ")

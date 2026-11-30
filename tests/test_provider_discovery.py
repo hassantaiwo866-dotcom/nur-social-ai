@@ -45,8 +45,28 @@ class ProviderDiscoveryTests(unittest.TestCase):
         r=Mock(); r.raise_for_status.return_value=None
         r.json.return_value={"data":[{"id":"llama-3.3-70b-versatile"},{"id":"llama-3.1-8b-instant"}]}
         get.return_value=r
-        self.assertEqual(generator.discover_groq_model("key","llama-3.1-8b-instant"),"llama-3.1-8b-instant")
+        self.assertEqual(generator.discover_groq_model("key","llama-3.1-8b-instant"),"llama-3.3-70b-versatile")
         self.assertEqual(generator.discover_groq_model("key","retired"),"llama-3.3-70b-versatile")
+
+
+    def test_groq_rejects_small_configured_editorial_model(self):
+        r=Mock(); r.raise_for_status.return_value=None
+        r.json.return_value={"data":[
+            {"id":"ALLaM-2-7b","active":True},
+            {"id":"llama-3.3-70b-versatile","active":True}]}
+        with patch("nur_generator.requests.get",return_value=r):
+            self.assertEqual(generator.discover_groq_model("key","ALLaM-2-7b"),"llama-3.3-70b-versatile")
+
+    def test_groq_fails_clearly_when_only_small_models_are_available(self):
+        r=Mock(); r.raise_for_status.return_value=None
+        r.json.return_value={"data":[{"id":"ALLaM-2-7b","active":True}]}
+        with patch("nur_generator.requests.get",return_value=r):
+            with self.assertRaisesRegex(RuntimeError,"no suitable editorial model"):
+                generator.discover_groq_model("key")
+
+    def test_missing_topic_slug_is_derived_from_story_title(self):
+        plan={"video":{"title":"Take Back Your Attention"},"graphic":{}}
+        self.assertEqual(generator.derive_editorial_topic_slug(plan),"take-back-your-attention")
 
     def test_commons_accepts_cc0_by_and_public_domain(self):
         self.assertTrue(generator._commons_license_allowed("CC0","https://creativecommons.org/publicdomain/zero/1.0/"))
