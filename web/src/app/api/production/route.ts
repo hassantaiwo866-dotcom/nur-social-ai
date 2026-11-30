@@ -6,7 +6,7 @@ import { rateLimit } from "@/lib/rate-limit";
 export const runtime = "nodejs";
 
 const REPOSITORY = "hassantaiwo866-dotcom/nur-social-ai";
-const WORKFLOW = "studio-production.yml";
+const WORKFLOW = "nur_schedule.yml";
 const API_ROOT = "https://api.github.com";
 
 function githubHeaders() {
@@ -64,7 +64,7 @@ export async function POST(request: NextRequest) {
         signal: AbortSignal.timeout(20_000),
         body: JSON.stringify({
           ref: "development",
-          inputs: { request_id: requestId, storyboard_json: serialized, campaign_brief: campaignBrief }
+          inputs: { studio_request_id: requestId, studio_storyboard_json: serialized, studio_campaign_brief: campaignBrief }
         })
       }
     );
