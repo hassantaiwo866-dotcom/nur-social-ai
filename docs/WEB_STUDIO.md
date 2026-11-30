@@ -64,3 +64,12 @@ A successful API response means a provider returned an asset; it does not mean t
 
 ## Validation
 The GitHub Actions web CI installs dependencies, runs TypeScript checking and performs a production build. These checks do not call live providers or certify generated-media quality.
+
+
+## Provider resilience follow-up — 2026-12-01
+
+- Gemini editorial generation retries transient HTTP 429/500/502/503/504 responses up to three attempts with bounded exponential delays before moving to the next configured provider.
+- Groq model discovery no longer accepts the configured ALLaM/7B/8B small-model class for multi-field editorial JSON. It prefers suitable general-purpose models and fails with a clear diagnostic if none are available.
+- Editorial validation derives the non-creative `topic_slug` from the video title or graphic headline when a provider omits it. All substantive editorial fields and the four-scene story schema remain validated; this is not a local content fallback.
+- Strict AI media mode remains enabled. Provider unavailability or invalid substantive content still stops production.
+- Mocked unit tests cover model selection and deterministic slug derivation. These tests do not certify live provider availability or generated quality.

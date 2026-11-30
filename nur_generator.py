@@ -193,16 +193,57 @@ def discover_gemini_model(api_key, preferred=None, excluded=None):
     return sorted(names)[0]
 
 
+def derive_editorial_topic_slug(plan):
+    """Derive a stable machine slug when a provider omits this non-editorial field."""
+    import re
+    import unicodedata
+
+    graphic = plan.get("graphic") if isinstance(plan.get("graphic"), dict) else {}
+    video = plan.get("video") if isinstance(plan.get("video"), dict) else {}
+    source = video.get("title") or graphic.get("headline") or "nur-editorial"
+    ascii_text = unicodedata.normalize("NFKD", str(source)).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_text.lower()).strip("-")
+    return (slug or "nur-editorial")[:72].strip("-") or "nur-editorial"
+
+
 def discover_groq_model(api_key, preferred=None):
     r=requests.get("https://api.groq.com/openai/v1/models",
         headers={"Authorization":f"Bearer {api_key}"},timeout=30)
     r.raise_for_status()
     names=[_model_name(m) for m in r.json().get("data",[]) if m.get("active",True)]
-    if preferred and preferred in names: return preferred
     if not names: raise RuntimeError("Groq account exposes no active models.")
-    for n in ("llama-3.3-70b-versatile","llama-3.1-8b-instant"):
-        if n in names: return n
-    return sorted(names)[0]
+
+    # Avoid tiny or specialised models for multi-field editorial JSON. They are
+    # often technically available but unreliable at following the production schema.
+    def suitable(name):
+        lowered = name.lower()
+        if any(token in lowered for token in ("allam", "whisper", "guard", "embedding", "7b", "8b", "11b")):
+            return False
+        return (
+            "gpt-oss" in lowered
+            or any(size in lowered for size in ("20b", "32b", "70b", "90b", "120b"))
+        )
+
+    if preferred and preferred in names and suitable(preferred):
+        return preferred
+
+    priorities = (
+        "openai/gpt-oss-120b",
+        "llama-3.3-70b-versatile",
+        "qwen/qwen3-32b",
+        "openai/gpt-oss-20b",
+    )
+    for candidate in priorities:
+        if candidate in names and suitable(candidate):
+            return candidate
+
+    capable = sorted(name for name in names if suitable(name))
+    if capable:
+        return capable[0]
+    raise RuntimeError(
+        "Groq exposes no suitable editorial model (requires a capable general-purpose model; "
+        "small 7B/8B and specialised models are excluded)."
+    )
 
 
 def provider_error(response):
@@ -460,9 +501,13 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         )
 
     def validate_plan(plan):
-        plan = complete_missing_captions(plan)
         if not isinstance(plan, dict):
             raise ValueError("Editorial response must be a JSON object.")
+        # topic_slug is derived metadata, not creative content. Repair its omission
+        # deterministically instead of rejecting an otherwise complete provider plan.
+        if not isinstance(plan.get("topic_slug"), str) or not plan.get("topic_slug", "").strip():
+            plan["topic_slug"] = derive_editorial_topic_slug(plan)
+        plan = complete_missing_captions(plan)
         required = ("topic_slug", "pillar_label", "graphic", "caption_image", "video", "caption_video")
         for key in required:
             if key not in plan:
@@ -557,16 +602,27 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
                 preferred = os.environ.get("GEMINI_MODEL", "").strip() or None
                 model = discover_gemini_model(gemini_key, preferred)
                 print(f"Gemini selected available model: {model}")
-                response = requests.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
-                    json={
-                        "systemInstruction": {"parts": [{"text": system_prompt}]},
-                        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                        "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
-                    },
-                    timeout=(45, 60),
-                )
+                gemini_payload = {
+                    "systemInstruction": {"parts": [{"text": system_prompt}]},
+                    "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                    "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
+                }
+                response = None
+                for attempt in range(3):
+                    response = requests.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                        headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
+                        json=gemini_payload,
+                        timeout=(45, 60),
+                    )
+                    if response.status_code not in (429, 500, 502, 503, 504) or attempt == 2:
+                        break
+                    delay = 2 ** attempt
+                    print(
+                        f"Gemini returned transient HTTP {response.status_code}; "
+                        f"retrying in {delay}s (attempt {attempt + 2}/3)."
+                    )
+                    time.sleep(delay)
                 if not response.ok: raise RuntimeError(provider_error(response))
                 raw = response.json()["candidates"][0]["content"]["parts"][0]["text"]
             else:
