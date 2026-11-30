@@ -58,3 +58,13 @@ CI uses Python 3.11 and installs pinned top-level requirements before unittest d
 ## Completion rule
 
 A green CI run means the automated checks passed. Day 2 and production readiness remain open until a fresh output has passed human visual, audio, factual and rights review.
+
+
+## Follow-up hardening — production activation review
+
+- Sanitisation is now applied to subprocess failures, provider fallback diagnostics and the top-level production exception before it reaches GitHub Actions output.
+- Telegram private-review request failures are converted to bounded, sanitised diagnostics so an authenticated Telegram API URL is not emitted in a raw traceback.
+- Added regression coverage for API-key headers and URL/query credential forms.
+- A scan of four accessible Actions job logs (latest CI plus three older failed production jobs) found no matches for common Google API keys, GitHub PATs, bearer tokens, Telegram bot-token URLs, Cloudflare token forms or generic credential assignments. This is a pattern scan, not proof that no credential was ever exposed.
+- The default branch still points to the older generator and workflow. The stabilisation branch must be reviewed and merged into the default branch before scheduled production uses the hardened pipeline.
+- GitHub Actions secret values cannot be read through this audit. The operator must verify that all required credentials are configured as repository Actions secrets, not variables or committed files.
