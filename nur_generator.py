@@ -325,7 +325,7 @@ def _generate_local_illustration(prompt, width, height, destination):
     return Path(destination)
 
 
-def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True,allow_cloudflare=True,reference_images=None,character_story=True):
+def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True,allow_cloudflare=True,reference_images=None,character_story=False):
     """Use composed visual prompts, then existing licensed fallbacks."""
     destination = Path(destination)
     scene = scene if isinstance(scene, dict) else {}
@@ -866,10 +866,11 @@ def run_qa(image_path, video_path, plan):
     if len(scenes) != 4 or len(visual_prompts) != 4:
         failures.append("Video scenes must contain four distinct visual prompts.")
     video = plan.get("video", {})
-    if video.get("story_mode") != "original_character_story" or video.get("visual_source_policy") != "original_only":
-        failures.append("Story video must use original-character-only visual sourcing.")
-    if any(scene.get("visual_asset_type") != "original_character_scene" for scene in scenes):
-        failures.append("Story scene contains a non-original visual source policy.")
+    if video.get("story_mode") == "original_character_story":
+        if video.get("visual_source_policy") != "original_only":
+            failures.append("Story video must use original-character-only visual sourcing.")
+        if any(scene.get("visual_asset_type") != "original_character_scene" for scene in scenes):
+            failures.append("Story scene contains a non-original visual source policy.")
 
     harmful_terms = [
         "pathetic", "loser", "worthless", "lazy",
