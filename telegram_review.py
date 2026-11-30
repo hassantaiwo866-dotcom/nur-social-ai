@@ -91,11 +91,19 @@ def _upload(token, chat_id, endpoint, field_name, file_path, caption, request_po
             files={field_name: media},
             timeout=180,
         )
-    response.raise_for_status()
-    result = response.json()
-    if not result.get("ok"):
+    try:
+        response.raise_for_status()
+        result = response.json()
+    except requests.RequestException as exc:
+        from production_reliability import sanitize_diagnostic_text
         raise RuntimeError(
-            f"Telegram {endpoint} failed: {result.get('description', 'unknown error')}"
+            f"Telegram review request failed: {sanitize_diagnostic_text(exc, 300)}"
+        ) from None
+    if not result.get("ok"):
+        from production_reliability import sanitize_diagnostic_text
+        raise RuntimeError(
+            f"Telegram {endpoint} failed: "
+            f"{sanitize_diagnostic_text(result.get('description', 'unknown error'), 200)}"
         )
     return result
 
