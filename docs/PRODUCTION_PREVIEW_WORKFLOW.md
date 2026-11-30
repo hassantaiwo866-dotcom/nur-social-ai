@@ -11,7 +11,7 @@ After this change is merged into the repository's default branch:
 1. Open the repository's **Actions** tab.
 2. Select **Nūr production preview**.
 3. Select **Run workflow**.
-4. Keep the source branch as `day9/output-validation`.
+4. Keep the source branch as `main`.
 5. Tick the confirmation checkbox and start the run.
 6. Open the completed run and download the `nur-production-preview-...` artifact.
 
@@ -40,4 +40,4 @@ A green workflow run and passing automated QA do not establish that the media is
 
 ## Source branch
 
-The initial workflow is restricted to `day9/output-validation`, the branch containing the current Day 9/10 output-validation work. It does not silently switch to another branch. The normal `Nūr Social AI checks` workflow remains the push/pull-request CI workflow; this preview workflow is not a replacement for CI.
+The initial workflow is restricted to `main`, the branch containing the current Day 9/10 output-validation work. It does not silently switch to another branch. The normal `Nūr Social AI checks` workflow remains the push/pull-request CI workflow; this preview workflow is not a replacement for CI.
