@@ -28,7 +28,7 @@ The intended generation path is:
 - Edge TTS for narration.
 - Local Pillow and FFmpeg rendering and QA.
 
-The preview uses the same original-character story policy as production. With providers disabled, it renders a deterministic local illustrated character sequence. This prevents the workflow from intentionally invoking configured paid or quota-limited AI provider adapters. It does **not** guarantee that the overall run has no cost: GitHub Actions usage is subject to the repository owner's included minutes and billing limits. Wikimedia Commons and Edge TTS require network access and may be unavailable or rate-limited. The generator currently has no local text-to-speech fallback, so an Edge TTS failure will fail the run.
+The preview uses the same original-character story policy as production. With providers disabled, it renders a deterministic local illustrated character sequence. This prevents the workflow from intentionally invoking configured paid or quota-limited AI provider adapters. It does **not** guarantee that the overall run has no cost: GitHub Actions usage is subject to the repository owner's included minutes and billing limits. Edge TTS requires network access and may be unavailable or rate-limited. The generator currently has no local text-to-speech fallback, so an Edge TTS failure will fail the run.
 
 Do not add API keys to this workflow unless a separate, explicit cost review and approval has been completed. In particular, do not enable Gemini image generation, Cloudflare Workers AI or Agnes video merely to make a failed run continue.
 
