@@ -1,0 +1,33 @@
+{
+  "brand_name": "Nūr",
+  "tagline": "Build the person you want to become.",
+  "language": "British English",
+  "palette": {
+    "deep_forest": "#064E3B",
+    "primary_emerald": "#0B5D3B",
+    "living_green": "#0B5D3B",
+    "near_black": "#080808",
+    "warm_ivory": "#F5F0E1",
+    "muted_gold": "#D4AF37",
+    "earth_bronze": "#A68A64",
+    "charcoal": "#1C1C1C"
+  },
+  "pillars": [
+    "Digital Self-Control",
+    "Discipline and Focus",
+    "Behavioural Awareness",
+    "Recovery and Personal Growth",
+    "Accountability",
+    "Intentional Living"
+  ],
+  "tone_rules": [
+    "Calm, confident, intelligent and human-centred.",
+    "Use British English spelling.",
+    "Never use guilt, shame, fear-based messaging or aggressive marketing.",
+    "Never fabricate Qur'anic quotations, Hadith, religious rulings or statistics.",
+    "Do not advertise planned app features as if they are already available.",
+    "Respect privacy and user-controlled growth.",
+    "Do not portray setbacks as personal failure."
+  ],
+  "visual_style": "Premium editorial photography and cinematic human-centred scenes. Primary brand colour is emerald green #0B5D3B across all media; use deep forest green #064E3B for depth, warm ivory, charcoal and restrained muted gold. Prefer realistic environments, detailed subjects, natural lighting, strong composition and generous negative space. Do not use generic green-screen backgrounds, neon colours, clutter, embedded text or watermarks."
+}
