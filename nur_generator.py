@@ -25,7 +25,10 @@ from visual_continuity import scene_sequence_direction
 from storytelling import build_audience_connection_direction
 from editorial_quality import evaluate_editorial_plan
 from human_review import build_human_review_checklist
-from production_reliability import (\n    new_run_manifest, update_stage, record_failure, save_run_manifest,\n    sanitize_diagnostic_text,\n)
+from production_reliability import (
+    new_run_manifest, update_stage, record_failure, save_run_manifest,
+    sanitize_diagnostic_text,
+)
 from scene_video_provider import generate_agnes_scene_clip
 from brand_tokens import PALETTE_HEX, WORDMARK, TAGLINE
 
