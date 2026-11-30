@@ -4,10 +4,12 @@ import json
 import math
 import os
 import random
+from story_format import validate_story_plan, scene_defaults_for_beat, complete_missing_captions, repair_payoff_action
 import shutil
 import struct
 import subprocess
 import tempfile
+import time
 import urllib.parse
 import wave
 from pathlib import Path
@@ -15,26 +17,39 @@ from pathlib import Path
 import edge_tts
 import requests
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+from media_quality import enhance_photo, render_scene_frame, render_scene_overlay, render_editorial_poster, join_video_segments, voice_audio_filter
+from visual_providers import generate_gemini_image, search_pixabay_photo, search_pixabay_video
+from cloudflare_visuals import generate_klein_image as generate_cloudflare_image
+from visual_prompting import compose_generation_prompt, build_stock_search_query
+from visual_continuity import scene_sequence_direction
+from storytelling import build_audience_connection_direction
+from editorial_quality import evaluate_editorial_plan
+from human_review import build_human_review_checklist
+from production_reliability import (
+    new_run_manifest, update_stage, record_failure, save_run_manifest,
+    sanitize_diagnostic_text,
+)
+from scene_video_provider import generate_agnes_scene_clip
+from brand_tokens import PALETTE_HEX, WORDMARK, TAGLINE
 
 
 ROOT = Path(__file__).resolve().parent
-OUTPUT = ROOT / "output"
-OUTPUT.mkdir(exist_ok=True)
+BATCH_DAY = os.getenv("NUR_BATCH_DAY", "").strip()
+OUTPUT = ROOT / "output" / (f"day_{int(BATCH_DAY):02d}" if BATCH_DAY.isdigit() and int(BATCH_DAY) > 0 else "")
+OUTPUT.mkdir(parents=True, exist_ok=True)
 
 WIDTH = 1080
 HEIGHT = 1920
 FPS = 24
 
-DEEP_FOREST = "#064E3B"
-LIVING_GREEN = "#0B5D3B"
-NEAR_BLACK = "#080808"
-WARM_IVORY = "#F5F0E1"
-MUTED_GOLD = "#D4AF37"
-EARTH_BRONZE = "#A68A64"
-CHARCOAL = "#1C1C1C"
-
-WORDMARK = "Nūr"
-TAGLINE = "Build the person you want to become."
+DEEP_FOREST = PALETTE_HEX["deep_forest"]
+PRIMARY_EMERALD = PALETTE_HEX["primary_emerald"]
+LIVING_GREEN = PRIMARY_EMERALD
+NEAR_BLACK = PALETTE_HEX["near_black"]
+WARM_IVORY = PALETTE_HEX["warm_ivory"]
+MUTED_GOLD = PALETTE_HEX["muted_gold"]
+EARTH_BRONZE = PALETTE_HEX["earth_bronze"]
+CHARCOAL = PALETTE_HEX["charcoal"]
 
 VIDEO_CATEGORIES = [
     "Awareness and digital habits",
@@ -54,9 +69,11 @@ def run_command(command):
     )
 
     if result.returncode != 0:
+        # Subprocess output may contain provider URLs, request data or credentials.
+        # Keep diagnostics useful without echoing raw commands or stderr into Actions logs.
+        detail = sanitize_diagnostic_text(result.stderr, 500)
         raise RuntimeError(
-            f"Command failed: {' '.join(map(str, command))}\n"
-            f"{result.stderr[-3000:]}"
+            f"Command failed (exit {result.returncode}): {detail}"
         )
 
     return result.stdout.strip()
@@ -148,53 +165,224 @@ def enforce_wordmark(value):
     )
 
 
-def generate_photo(prompt, width, height, destination):
-    full_prompt = (
-        f"{prompt}. Premium realistic editorial photography, "
-        "cinematic natural lighting, believable human environments, "
-        "authentic materials and detailed surroundings, "
-        "deep forest green and warm neutral colour grading, "
-        "35mm film character, careful composition, "
-        "no text, no typography, no logos, no watermarks, "
-        "no green-screen background."
-    )
 
-    encoded = urllib.parse.quote(full_prompt)
-    seed = random.randint(10000, 99999999)
+def _model_name(item):
+    return str(item.get("name") or item.get("id") or "").strip().rsplit("/", 1)[-1]
 
-    url = (
-        f"https://image.pollinations.ai/prompt/{encoded}"
-        f"?width={width}&height={height}"
-        f"&seed={seed}&nologo=true"
-    )
 
-    response = requests.get(url, timeout=120)
-    response.raise_for_status()
+def discover_gemini_model(api_key, preferred=None, excluded=None):
+    r=requests.get("https://generativelanguage.googleapis.com/v1beta/models",
+        headers={"x-goog-api-key":api_key},params={"pageSize":1000},timeout=30)
+    r.raise_for_status()
+    models=r.json().get("models",[])
+    names=[_model_name(m) for m in models if "generateContent" in m.get("supportedGenerationMethods",[])]
+    excluded=set(excluded or [])
+    names=[n for n in names if n not in excluded]
+    if preferred and preferred in names and preferred != "gemini-2.5-flash": return preferred
+    if not names: raise RuntimeError("Gemini account exposes no usable generateContent models.")
+    # Prefer the model explicitly recommended by the API's 404 response, then
+    # newer Flash families. Avoid selecting Gemini 2.5 Flash as a first choice.
+    for candidate in ("gemini-3.8-flash","gemini-3.0-flash"):
+        if candidate in names: return candidate
+    flash=sorted(n for n in names if "flash" in n.lower() and n != "gemini-2.5-flash")
+    if flash: return flash[0]
+    legacy_flash=sorted(n for n in names if "flash" in n.lower())
+    if legacy_flash: return legacy_flash[0]
+    return sorted(names)[0]
 
-    if len(response.content) < 12000:
-        raise RuntimeError("Image service returned an invalid image.")
 
-    destination = Path(destination)
-    destination.write_bytes(response.content)
+def discover_groq_model(api_key, preferred=None):
+    r=requests.get("https://api.groq.com/openai/v1/models",
+        headers={"Authorization":f"Bearer {api_key}"},timeout=30)
+    r.raise_for_status()
+    names=[_model_name(m) for m in r.json().get("data",[]) if m.get("active",True)]
+    if preferred and preferred in names: return preferred
+    if not names: raise RuntimeError("Groq account exposes no active models.")
+    for n in ("llama-3.3-70b-versatile","llama-3.1-8b-instant"):
+        if n in names: return n
+    return sorted(names)[0]
 
+
+def provider_error(response):
+    try: detail=response.json()
+    except ValueError: detail=response.text
+    return sanitize_diagnostic_text(f"HTTP {response.status_code}: {str(detail)[:500]}", 500)
+
+
+ASSET_ATTRIBUTIONS=[]
+_USED_ASSET_IDS=set()
+
+
+def _clean_metadata(value):
+    import html, re
+    raw=value.get("value","") if isinstance(value,dict) else value or ""
+    return " ".join(html.unescape(re.sub(r"<[^>]+>"," ",str(raw))).split())
+
+
+def _commons_license_allowed(short_name, license_url):
+    label,url=str(short_name or "").lower(),str(license_url or "").lower()
+    if not label or not url or any(x in label for x in ("noncommercial","no derivatives","-nc","-nd")):
+        return False
+    return ("creativecommons.org/publicdomain/zero" in url or
+        "creativecommons.org/licenses/by/" in url or
+        "creativecommons.org/licenses/by-sa/" in url or "public domain" in label or "public domain" in url)
+
+
+def _normalise_download(content,width,height,destination):
+    destination=Path(destination)
+    if not content or len(content)<5000: raise RuntimeError("Image file is empty or unusually small.")
+    destination.write_bytes(content)
     try:
-        with Image.open(destination) as image:
-            image = ImageOps.fit(
-                image.convert("RGB"),
-                (width, height),
-                method=Image.Resampling.LANCZOS,
-            )
-            image.save(
-                destination,
-                format="JPEG",
-                quality=94,
-                optimize=True,
-            )
+        with Image.open(destination) as im: im.verify()
+        with Image.open(destination) as im:
+            if im.width<320 or im.height<240: raise RuntimeError("Image dimensions are too small.")
+            ImageOps.fit(im.convert("RGB"),(width,height),method=Image.Resampling.LANCZOS).save(destination,format="JPEG",quality=94,optimize=True)
     except Exception as exc:
         destination.unlink(missing_ok=True)
-        raise RuntimeError("Could not process generated image.") from exc
-
+        raise RuntimeError("Image could not be validated or processed.") from exc
     return destination
+
+
+def _search_commons(query,width,height,destination):
+    r=requests.get("https://commons.wikimedia.org/w/api.php",params={
+        "action":"query","generator":"search","gsrsearch":query,"gsrnamespace":6,"gsrlimit":15,
+        "prop":"imageinfo","iiprop":"url|extmetadata",
+        "iiextmetadatafilter":"LicenseShortName|LicenseUrl|Artist|Attribution|Restrictions","format":"json"},
+        headers={"User-Agent":"NurSocialAI/1.0 (editorial media sourcing)"},timeout=30)
+    r.raise_for_status()
+    pages=list(r.json().get("query",{}).get("pages",{}).values()); random.shuffle(pages)
+    for page in pages:
+        infos=page.get("imageinfo") or []
+        if not infos: continue
+        info=infos[0]; meta=info.get("extmetadata",{})
+        lic=_clean_metadata(meta.get("LicenseShortName")); licurl=_clean_metadata(meta.get("LicenseUrl"))
+        if _clean_metadata(meta.get("Restrictions")) or not _commons_license_allowed(lic,licurl): continue
+        aid=str(page.get("pageid") or page.get("title") or "")
+        if aid in _USED_ASSET_IDS: continue
+        url=info.get("thumburl") or info.get("url")
+        if not url: continue
+        try:
+            img=requests.get(url,timeout=60); img.raise_for_status()
+            path=_normalise_download(img.content,width,height,destination)
+            _USED_ASSET_IDS.add(aid)
+            ASSET_ATTRIBUTIONS.append({"provider":"Wikimedia Commons","asset_id":aid,
+                "title":page.get("title"),"creator":_clean_metadata(meta.get("Attribution") or meta.get("Artist")),
+                "source_page":info.get("descriptionurl"),"license":lic,"license_url":licurl})
+            return path
+        except Exception as exc: print(f"Skipping Commons result: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
+    raise RuntimeError("No unused Commons image with an accepted, identified licence was found.")
+
+
+def _generate_local_illustration(prompt, width, height, destination):
+    """Create original Nūr editorial artwork as a clearly labelled last resort."""
+    import hashlib
+
+    seed = int(hashlib.sha256(str(prompt).encode("utf-8")).hexdigest()[:8], 16)
+    rng = random.Random(seed)
+    image = Image.new("RGB", (width, height), "#F5F0E1")
+    draw = ImageDraw.Draw(image)
+    forest, green, ivory = "#064E3B", "#0B5D3B", "#F5F0E1"
+    gold, bronze, charcoal = "#D4AF37", "#A68A64", "#1C1C1C"
+    horizon = int(height * rng.uniform(0.55, 0.66))
+    margin = int(width * 0.12)
+    draw.rounded_rectangle((margin, int(height*.09), width-margin, horizon-int(height*.07)),
+        radius=max(8,width//70), fill="#E8DCC1", outline=bronze, width=max(2,width//300))
+    sun_r=max(12,min(width,height)//12)
+    sun_x=width//2+rng.randint(-width//8,width//8)
+    sun_y=int(height*.29)
+    draw.ellipse((sun_x-sun_r,sun_y-sun_r,sun_x+sun_r,sun_y+sun_r),fill=gold)
+    draw.ellipse((-width//3,horizon-int(height*.08),int(width*.72),horizon+int(height*.18)),fill=bronze)
+    draw.ellipse((int(width*.3),horizon-int(height*.14),width+width//3,horizon+int(height*.16)),fill=green)
+    draw.rectangle((0,horizon,width,height),fill=forest)
+    desk_y=int(height*.78)
+    draw.rectangle((0,desk_y,width,height),fill=charcoal)
+    bw,bh=int(width*.43),int(height*.13)
+    bx=(width-bw)//2; by=desk_y-int(height*.08)
+    draw.rounded_rectangle((bx,by,bx+bw,by+bh),radius=max(5,width//100),fill=ivory,outline=gold,width=max(2,width//300))
+    draw.line((width//2,by+8,width//2,by+bh-8),fill=bronze,width=max(1,width//500))
+    for n in range(3):
+        yy=by+int(bh*(.25+n*.22))
+        draw.line((bx+int(bw*.1),yy,width//2-int(width*.03),yy),fill=bronze,width=max(1,width//450))
+        draw.line((width//2+int(width*.03),yy,bx+int(bw*.9),yy),fill=bronze,width=max(1,width//450))
+    plant_x=int(width*.82)
+    draw.line((plant_x,desk_y,plant_x,desk_y-int(height*.15)),fill=ivory,width=max(2,width//220))
+    for dx,dy in [(-1,-1),(1,-1),(-1,-2),(1,-2)]:
+        ex=plant_x+dx*int(width*.05); ey=desk_y+dy*int(height*.045)
+        draw.ellipse((min(plant_x,ex)-width//35,min(desk_y-int(height*.15),ey)-height//60,
+                      max(plant_x,ex)+width//35,max(desk_y-int(height*.15),ey)+height//60),fill=green)
+    image.save(destination,format="JPEG",quality=93,optimize=True)
+    ASSET_ATTRIBUTIONS.append({
+        "provider":"Nūr Social AI local illustration",
+        "asset_id":hashlib.sha256(str(prompt).encode("utf-8")).hexdigest()[:16],
+        "creator":"Generated locally by Nūr Social AI",
+        "source_page":None,
+        "license":"Original generated artwork",
+        "license_url":None,
+        "media_type":"illustration_not_photograph",
+    })
+    return Path(destination)
+
+
+def generate_photo(prompt,width,height,destination,scene=None):
+    """Use composed visual prompts, then existing licensed fallbacks."""
+    destination = Path(destination)
+    scene = scene if isinstance(scene, dict) else {}
+    generation_prompt = compose_generation_prompt(
+        prompt,
+        camera_direction=scene.get("camera_direction", ""),
+        movement=scene.get("movement", ""),
+        beat=scene.get("beat", ""),
+        sequence_direction=scene.get("sequence_direction", ""),
+    )
+    stock_query = build_stock_search_query(
+        prompt, narration=scene.get("voiceover", "")
+    )
+    if os.getenv("ENABLE_CLOUDFLARE_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes"):
+        try:
+            print("Generating an original image with Cloudflare Workers AI (free-plan guarded)...")
+            path = generate_cloudflare_image(generation_prompt, destination, width=max(512, width), height=max(512, height))
+            ASSET_ATTRIBUTIONS.append({
+                "provider": "Cloudflare Workers AI",
+                "model": "@cf/black-forest-labs/flux-2-klein-4b",
+                "asset_id": path.name, "creator": "AI-generated", "source_page": None,
+                "license": "FLUX.2 Klein 4B; review applicable model licence",
+                "license_url": "https://developers.cloudflare.com/workers-ai/models/flux-2-klein-4b/",
+                "media_type": "ai_generated_image", "review_required": True,
+            })
+            return enhance_photo(path)
+        except Exception as exc:
+            print(f"Cloudflare image generation unavailable; using existing fallbacks: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
+    if (os.getenv("NUR_FREE_ONLY", "true").strip().lower() in ("0", "false", "no")
+            and os.getenv("ENABLE_GEMINI_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes")):
+        try:
+            print("Generating an original scene image with Gemini (paid mode explicitly enabled)...")
+            path = generate_gemini_image(generation_prompt, destination, width, height, registry=ASSET_ATTRIBUTIONS)
+            return enhance_photo(path)
+        except Exception as exc:
+            print(f"Gemini image generation unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
+    if os.getenv("PIXABAY_API_KEY", "").strip():
+        try:
+            print("Searching Pixabay for a licensed editorial photograph...")
+            path = search_pixabay_photo(
+                stock_query, destination, width, height,
+                registry=ASSET_ATTRIBUTIONS,
+                exclude_asset_ids={
+                    str(item.get("asset_id")) for item in ASSET_ATTRIBUTIONS
+                    if item.get("asset_id") is not None
+                },
+            )
+            return enhance_photo(path)
+        except Exception as exc:
+            print(f"Pixabay photo search unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
+    import re
+    query = stock_query
+    try:
+        path = _search_commons(query,width,height,destination)
+    except Exception as exc:
+        print(f"Wikimedia Commons unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
+        print("Using original Nūr editorial illustration fallback; this is not a photograph.")
+        path = _generate_local_illustration(prompt,width,height,destination)
+    return enhance_photo(path)
 
 
 def generate_editorial_plan(brand, history):
@@ -209,7 +397,11 @@ def generate_editorial_plan(brand, history):
         "Never shame people, induce guilt, use fear-based marketing, invent statistics, "
         "fabricate religious quotations, or claim unverified app features exist. "
         "Use British English. Be calm, intelligent, precise and human. "
-        "Return valid JSON only, without Markdown fences."
+        "Short video storytelling must use Hook → Open Loop → Development → Mid-video Re-hook → Payoff. "
+        "The four scenes must respectively establish curiosity, develop the idea, renew interest, "
+        "and resolve with a practical compassionate payoff. Never use shame, guilt, fear, "
+        "exaggerated claims or manipulative cliffhangers. Create audience recognition, a real tension, "
+        "a compassionate reframe, and one achievable action. Return valid JSON only, without Markdown fences."
     )
     user_prompt = f"""
 Create one original Nūr social-media content package.
@@ -219,12 +411,16 @@ Avoid these recent topics: {recent}
 Return a JSON object with topic_slug, pillar_label, graphic, caption_image, video and caption_video.
 graphic must contain theme, headline, subtext and photo_prompt.
 video must contain a title and exactly four scenes.
-Each scene must contain beat, voiceover, on_screen_text and image_prompt.
-Make the four visual scenes noticeably different, realistic and cinematic.
-Avoid generic gradients, empty green backgrounds and abstract shapes.
+Each scene must contain beat, voiceover, on_screen_text, image_prompt, camera_direction, movement, visual_asset_type, transition and sound_effect.
+Use Hook/Open Loop in scene 1, Development in scene 2, Re-hook in scene 3, and Payoff in scene 4.
+Add video.visual_style selected from cinematic_documentary, tactile_editorial_collage, or hybrid_documentary_collage.
+Default to calm premium cinematic documentary with restrained tactile accents. Scene prompts must describe actual footage/image content, not graphics.
+Make the four visual scenes noticeably different, realistic and cinematic. Avoid generic gradients, empty green backgrounds and abstract shapes.
+{build_audience_connection_direction()}
 """
 
     def validate_plan(plan):
+        plan = complete_missing_captions(plan)
         if not isinstance(plan, dict):
             raise ValueError("Editorial response must be a JSON object.")
         required = ("topic_slug", "pillar_label", "graphic", "caption_image", "video", "caption_video")
@@ -236,15 +432,29 @@ Avoid generic gradients, empty green backgrounds and abstract shapes.
         for key in ("theme", "headline", "subtext", "photo_prompt"):
             if not plan["graphic"].get(key):
                 raise ValueError(f"Graphic is missing {key}.")
+        plan["video"].setdefault("visual_style", "cinematic_documentary")
+        if plan["video"]["visual_style"] not in ("cinematic_documentary", "tactile_editorial_collage", "hybrid_documentary_collage"):
+            plan["video"]["visual_style"] = "cinematic_documentary"
         scenes = plan["video"].get("scenes", [])
         if not isinstance(scenes, list) or len(scenes) != 4:
             raise ValueError("Exactly four video scenes are required.")
-        for scene in scenes:
+        canonical_beats = ("HOOK / OPEN LOOP", "DEVELOPMENT", "RE-HOOK", "PAYOFF")
+        for scene_index, scene in enumerate(scenes):
             if not isinstance(scene, dict):
                 raise ValueError("Each scene must be an object.")
-            for key in ("beat", "voiceover", "on_screen_text", "image_prompt"):
+            for key in ("voiceover", "on_screen_text", "image_prompt"):
                 if not scene.get(key):
                     raise ValueError(f"Scene is missing {key}.")
+            # Normalize beat labels by position so provider wording cannot break the arc.
+            scene["beat"] = canonical_beats[scene_index]
+            for field, value in scene_defaults_for_beat(scene).items():
+                scene.setdefault(field, value)
+        visual_prompts = {
+            " ".join(str(scene["image_prompt"]).lower().split())
+            for scene in scenes
+        }
+        if len(visual_prompts) != 4:
+            raise ValueError("Each video scene must have a distinct visual prompt.")
         for key in ("topic_slug", "pillar_label", "caption_image", "caption_video"):
             if not isinstance(plan[key], str) or not plan[key].strip():
                 raise ValueError(f"{key} must be non-empty text.")
@@ -252,6 +462,8 @@ Avoid generic gradients, empty green backgrounds and abstract shapes.
         plan["caption_video"] = enforce_wordmark(plan["caption_video"])
         plan["graphic"]["headline"] = enforce_wordmark(plan["graphic"]["headline"])
         plan["graphic"]["subtext"] = enforce_wordmark(plan["graphic"]["subtext"])
+        plan = repair_payoff_action(plan)
+        validate_story_plan(plan)
         return plan
 
     def fallback_plan():
@@ -268,10 +480,10 @@ Avoid generic gradients, empty green backgrounds and abstract shapes.
             "video": {
                 "title": "One Small Choice Can Help You Reset",
                 "scenes": [
-                    {"beat": "01 - THE HOOK", "voiceover": "Sometimes the hardest part is believing you can begin again.", "on_screen_text": "You can begin again.", "image_prompt": "A person sitting quietly beside a window at dawn, reflective mood, natural light, realistic home."},
-                    {"beat": "02 - THE PROBLEM", "voiceover": "When a moment does not go as planned, it can be tempting to give up on the rest of the day.", "on_screen_text": "One moment is not the whole day.", "image_prompt": "A person closing a laptop and stepping away from a desk, evening indoor lighting, thoughtful realistic scene."},
-                    {"beat": "03 - THE REALISATION", "voiceover": "Progress is not a perfect record. It is the practice of noticing and choosing again.", "on_screen_text": "Progress is a practice.", "image_prompt": "A person writing a short reflection in a paper notebook at a wooden table, warm lamp light, realistic surroundings."},
-                    {"beat": "04 - THE RESPONSE", "voiceover": "Take a breath, identify what you need, and choose one small action that supports the person you want to become.", "on_screen_text": "Choose one helpful next step.", "image_prompt": "A person walking along a peaceful tree-lined path in soft morning light, hopeful natural atmosphere."},
+                    {"beat": "HOOK / OPEN LOOP", "voiceover": "A difficult moment does not mean you have to lose the whole day.", "on_screen_text": "The day isn't over.", "image_prompt": "A person pausing beside a window after a stressful moment, intimate natural light, realistic documentary footage.", "camera_direction": "Close medium shot, eye level.", "movement": "Slow push in.", "visual_asset_type": "stock_footage", "transition": "soft_cut", "sound_effect": "quiet room tone"},
+                    {"beat": "DEVELOPMENT", "voiceover": "It is easy to turn one setback into a reason to stop trying.", "on_screen_text": "One moment can become a pattern.", "image_prompt": "A person closing a notebook, then calmly reopening it at a desk, grounded realistic setting.", "camera_direction": "Hands and desk detail.", "movement": "Gentle lateral drift.", "visual_asset_type": "stock_footage", "transition": "paper_reveal", "sound_effect": "soft paper movement"},
+                    {"beat": "RE-HOOK", "voiceover": "But progress is not a perfect record. It is the practice of choosing again.", "on_screen_text": "What if you simply returned?", "image_prompt": "Close view of a hand writing one short line in a notebook, warm light, cinematic realism.", "camera_direction": "Macro detail shot.", "movement": "Subtle tilt down.", "visual_asset_type": "stock_footage", "transition": "soft_cut", "sound_effect": "pencil on paper"},
+                    {"beat": "PAYOFF", "voiceover": "Pause, identify what you need, and choose one small action that supports the person you want to become.", "on_screen_text": "Choose one helpful next step.", "image_prompt": "A person walking calmly along a tree-lined path in soft morning light, hopeful but not staged.", "camera_direction": "Wide follow shot.", "movement": "Slow forward tracking.", "visual_asset_type": "stock_footage", "transition": "fade", "sound_effect": "soft outdoor ambience"},
                 ],
             },
             "caption_video": "You do not need to solve everything at once. Pause, understand what you need, and take one constructive step.\n\n#SelfControl #Recovery #PersonalGrowth #Nūr",
@@ -289,7 +501,9 @@ Avoid generic gradients, empty green backgrounds and abstract shapes.
         try:
             print(f"Generating editorial plan with {provider.title()}...")
             if provider == "gemini":
-                model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+                preferred = os.environ.get("GEMINI_MODEL", "").strip() or None
+                model = discover_gemini_model(gemini_key, preferred)
+                print(f"Gemini selected available model: {model}")
                 response = requests.post(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                     headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
@@ -298,12 +512,14 @@ Avoid generic gradients, empty green backgrounds and abstract shapes.
                         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
                         "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
                     },
-                    timeout=90,
+                    timeout=(45, 60),
                 )
-                response.raise_for_status()
+                if not response.ok: raise RuntimeError(provider_error(response))
                 raw = response.json()["candidates"][0]["content"]["parts"][0]["text"]
             else:
-                model = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
+                preferred = os.environ.get("GROQ_MODEL", "").strip() or None
+                model = discover_groq_model(groq_key, preferred)
+                print(f"Groq selected available model: {model}")
                 response = requests.post(
                     "https://api.groq.com/openai/v1/chat/completions",
                     headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
@@ -318,7 +534,7 @@ Avoid generic gradients, empty green backgrounds and abstract shapes.
                     },
                     timeout=90,
                 )
-                response.raise_for_status()
+                if not response.ok: raise RuntimeError(provider_error(response))
                 raw = response.json()["choices"][0]["message"]["content"]
             raw = str(raw or "").strip()
             if raw.startswith("```"):
@@ -330,7 +546,7 @@ Avoid generic gradients, empty green backgrounds and abstract shapes.
             print(f"Editorial plan generated successfully with {provider.title()}.")
             return plan
         except Exception as error:
-            print(f"{provider.title()} failed: {type(error).__name__}: {error}")
+            print(f"{provider.title()} failed: {type(error).__name__}: {sanitize_diagnostic_text(error, 300)}")
 
     if providers:
         print("All AI providers failed. Using the built-in editorial fallback.")
@@ -340,142 +556,8 @@ Avoid generic gradients, empty green backgrounds and abstract shapes.
 
 
 def build_editorial_graphic(plan, destination, photo_path):
-    graphic = plan["graphic"]
-    ivory_theme = graphic.get("theme") == "warm_ivory"
-
-    background = WARM_IVORY if ivory_theme else DEEP_FOREST
-    primary = CHARCOAL if ivory_theme else WARM_IVORY
-    secondary = "#4A4A4A" if ivory_theme else "#D6D1C4"
-    accent = EARTH_BRONZE if ivory_theme else MUTED_GOLD
-
-    width, height = 1080, 1350
-    canvas = Image.new("RGB", (width, height), background)
-    draw = ImageDraw.Draw(canvas)
-
-    draw.rectangle(
-        (48, 48, 1032, 1302),
-        outline=accent,
-        width=2,
-    )
-
-    logo_font = font(38, serif=True, bold=True)
-    label_font = font(17)
-    headline_font = font(49, serif=True, bold=True)
-    body_font = font(26)
-    footer_font = font(17)
-
-    draw.text(
-        (104, 88),
-        WORDMARK,
-        fill=primary,
-        font=logo_font,
-    )
-
-    label = str(
-        plan.get("pillar_label", "INTENTIONAL LIVING")
-    ).upper()
-
-    label_bounds = draw.textbbox(
-        (0, 0),
-        label,
-        font=label_font,
-    )
-
-    draw.text(
-        (976 - (label_bounds[2] - label_bounds[0]), 105),
-        label,
-        fill=accent,
-        font=label_font,
-    )
-
-    draw.line(
-        (104, 158, 976, 158),
-        fill=accent,
-        width=2,
-    )
-
-    with Image.open(photo_path) as photo:
-        photo = ImageOps.fit(
-            photo.convert("RGB"),
-            (872, 440),
-            method=Image.Resampling.LANCZOS,
-        )
-        canvas.paste(photo, (104, 190))
-
-    y = 680
-
-    headline_lines = wrap_text(
-        graphic["headline"],
-        headline_font,
-        draw,
-        872,
-    )
-
-    for line in headline_lines[:3]:
-        draw.text(
-            (104, y),
-            line,
-            fill=primary,
-            font=headline_font,
-        )
-        y += 61
-
-    y += 15
-
-    draw.line(
-        (104, y, 220, y),
-        fill=accent,
-        width=3,
-    )
-
-    y += 28
-
-    body_lines = wrap_text(
-        graphic["subtext"],
-        body_font,
-        draw,
-        872,
-    )
-
-    for line in body_lines[:3]:
-        draw.text(
-            (104, y),
-            line,
-            fill=secondary,
-            font=body_font,
-        )
-        y += 39
-
-    draw.line(
-        (104, 1190, 976, 1190),
-        fill=accent,
-        width=1,
-    )
-
-    draw.text(
-        (104, 1210),
-        TAGLINE,
-        fill=secondary,
-        font=footer_font,
-    )
-
-    edition = "Nūr EDITORIAL"
-    edition_bounds = draw.textbbox(
-        (0, 0),
-        edition,
-        font=footer_font,
-    )
-
-    draw.text(
-        (976 - (edition_bounds[2] - edition_bounds[0]), 1210),
-        edition,
-        fill=accent,
-        font=footer_font,
-    )
-
-    canvas.save(destination, format="PNG", optimize=True)
-
-    return destination
+    """Render a photo-led Nūr 4:5 editorial poster."""
+    return render_editorial_poster(plan, destination, photo_path)
 
 
 async def make_voiceover(text, destination):
@@ -488,72 +570,20 @@ async def make_voiceover(text, destination):
     await speech.save(str(destination))
 
 
-def build_scene_frame(photo_path, scene, destination):
-    with Image.open(photo_path) as image:
-        frame = ImageOps.fit(
-            image.convert("RGB"),
-            (WIDTH, HEIGHT),
-            method=Image.Resampling.LANCZOS,
-        )
-
-    draw = ImageDraw.Draw(frame, "RGBA")
-
-    draw.text(
-        (76, 100),
-        WORDMARK,
-        fill=(245, 240, 225, 245),
-        font=font(38, serif=True, bold=True),
+def scene_caption_layout(scene_index):
+    """Return a repeatable but varied caption-panel layout for each scene."""
+    layouts = (
+        {"left": 58, "right": WIDTH - 58, "align": "center"},
+        {"left": 58, "right": 790, "align": "left"},
+        {"left": 290, "right": WIDTH - 58, "align": "left"},
+        {"left": 104, "right": WIDTH - 104, "align": "center"},
     )
+    return layouts[int(scene_index) % len(layouts)]
 
-    draw.text(
-        (78, 151),
-        scene["beat"].upper(),
-        fill=(212, 175, 55, 245),
-        font=font(19),
-    )
 
-    panel_top = 1390
-
-    draw.rounded_rectangle(
-        (58, panel_top, WIDTH - 58, 1780),
-        radius=18,
-        fill=(8, 8, 8, 190),
-        outline=(212, 175, 55, 180),
-        width=2,
-    )
-
-    caption_font = font(43, serif=True)
-
-    lines = wrap_text(
-        scene["on_screen_text"],
-        caption_font,
-        draw,
-        WIDTH - 180,
-    )
-
-    y = panel_top + 75
-
-    for line in lines[:3]:
-        bounds = draw.textbbox(
-            (0, 0),
-            line,
-            font=caption_font,
-        )
-
-        x = (WIDTH - (bounds[2] - bounds[0])) // 2
-
-        draw.text(
-            (x, y),
-            line,
-            fill=(245, 240, 225, 255),
-            font=caption_font,
-        )
-
-        y += 62
-
-    frame.save(destination, format="JPEG", quality=94)
-
-    return destination
+def build_scene_frame(photo_path, scene, destination, scene_index=0, visual_style="cinematic_documentary"):
+    """Render a consistent, high-contrast editorial lower-third over graded photography."""
+    return render_scene_frame(photo_path, scene, destination, scene_index, visual_style)
 
 
 def probe_duration(path):
@@ -568,21 +598,95 @@ def probe_duration(path):
     return float(output)
 
 
+def motion_accent_filter(scene_index=0, visual_style="cinematic_documentary", duration=4.0):
+    """Create a restrained emerald accent that travels horizontally during the scene."""
+    y = 1435 if visual_style in ("tactile_editorial_collage", "hybrid_documentary_collage") else 151
+    try:
+        seconds = float(duration)
+    except (TypeError, ValueError):
+        seconds = 4.0
+    if not math.isfinite(seconds):
+        seconds = 4.0
+    seconds = min(12.0, max(0.25, seconds))
+    travel_seconds = min(4.0, seconds)
+    travel = 180.0
+    start_x = 80 if int(scene_index) % 2 == 0 else 800
+    direction = 1 if int(scene_index) % 2 == 0 else -1
+    if direction > 0:
+        x = f"{start_x}+{travel:g}*min(t/{travel_seconds:.3f},1)"
+    else:
+        x = f"{start_x}-{travel:g}*min(t/{travel_seconds:.3f},1)"
+    return f"drawbox=x='{x}':y={y}:w=120:h=5:color=0B5D3B@1:t=fill"
+
+
+def make_video_segment_from_clip(
+    clip_path, overlay_path, audio_path, output_path, duration,
+    scene_index=0, visual_style="cinematic_documentary",
+):
+    """Render a real portrait stock clip under a transparent Nūr scene overlay."""
+    run_command([
+        "ffmpeg", "-y", "-stream_loop", "-1",
+        "-i", str(clip_path), "-i", str(overlay_path), "-i", str(audio_path),
+        "-filter_complex",
+        "[0:v]split=2[foreground_source][background_source];"
+        "[background_source]scale=1080:1920:force_original_aspect_ratio=increase,"
+        "crop=1080:1920,boxblur=24:10,eq=brightness=-0.18:saturation=0.78[background];"
+        "[foreground_source]scale=1080:1920:force_original_aspect_ratio=decrease[foreground];"
+        "[background][foreground]overlay=(W-w)/2:(H-h)/2[composed];"
+        "[composed][1:v]overlay=0:0:format=auto,"
+        + motion_accent_filter(scene_index, visual_style, duration)
+        + ",format=yuv420p[motion]",
+        "-map", "[motion]", "-map", "2:a",
+        "-af", f"apad,{voice_audio_filter(duration)}", "-t", str(duration), "-r", str(FPS),
+        "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+        "-shortest", "-movflags", "+faststart", str(output_path),
+    ])
+
+
 def make_video_segment(
     frame_path,
     audio_path,
     output_path,
     duration,
     zoom=True,
+    scene_index=0,
+    movement="slow push in",
 ):
     if zoom:
+        total_frames = max(1, int(float(duration) * FPS))
+        movement_key = " ".join(str(movement or "").lower().split())
+        motion_presets = {
+            "slow push in": (0.50, 0.50, 0.50, 0.50),
+            "gentle lateral drift": (0.18, 0.68, 0.50, 0.50),
+            "subtle tilt down": (0.50, 0.50, 0.30, 0.62),
+            "slow pull back": (0.50, 0.50, 0.62, 0.38),
+            "slow forward tracking": (0.50, 0.50, 0.50, 0.50),
+            "gentle pan left": (0.82, 0.32, 0.50, 0.50),
+            "gentle pan right": (0.18, 0.68, 0.50, 0.50),
+        }
+        x_start, x_end, y_start, y_end = motion_presets.get(
+            movement_key,
+            motion_presets["gentle lateral drift"] if int(scene_index) % 2 == 0
+            else motion_presets["gentle pan left"],
+        )
+        x_motion = (
+            f"(iw-iw/zoom)*({x_start}+"
+            f"({x_end}-{x_start})*on/{total_frames})"
+        )
+        y_motion = (
+            f"(ih-ih/zoom)*({y_start}+"
+            f"({y_end}-{y_start})*on/{total_frames})"
+        )
         video_filter = (
-            "zoompan=z='min(zoom+0.00035,1.035)':"
+            "zoompan=z='min(1+0.00065*on,1.045)':"
+            f"x='{x_motion}':y='{y_motion}':"
             "d=1:s=1080x1920:fps=24,"
             "format=yuv420p"
         )
+        video_filter += "," + motion_accent_filter(scene_index, duration=duration)
     else:
-        video_filter = "scale=1080:1920,format=yuv420p"
+        video_filter = "scale=1080:1920," + motion_accent_filter(scene_index) + ",format=yuv420p"
 
     run_command([
         "ffmpeg", "-y",
@@ -590,7 +694,7 @@ def make_video_segment(
         "-i", str(frame_path),
         "-i", str(audio_path),
         "-vf", video_filter,
-        "-af", "apad",
+        "-af", f"apad,{voice_audio_filter(duration)}",
         "-t", str(duration),
         "-r", str(FPS),
         "-c:v", "libx264",
@@ -724,70 +828,63 @@ def create_end_card(destination):
 
 
 def run_qa(image_path, video_path, plan):
+    from output_validation import validate_media_outputs
+
     failures = []
-
-    with Image.open(image_path) as image:
-        if image.size != (1080, 1350):
-            failures.append("Editorial image dimensions are incorrect.")
-
-    if not video_path.exists() or video_path.stat().st_size < 50000:
-        failures.append("Video is missing or too small.")
-
-    if video_path.exists():
-        duration = probe_duration(video_path)
-
-        if not 12 <= duration <= 60:
-            failures.append(
-                f"Unexpected video duration: {duration:.1f}s."
-            )
+    output_validation = validate_media_outputs(image_path, video_path)
 
     all_text = json.dumps(plan, ensure_ascii=False)
 
     if "NŪR" in all_text or "N□R" in all_text:
         failures.append("Incorrect brand spelling found.")
 
+    scenes = plan.get("video", {}).get("scenes", [])
+    visual_prompts = {
+        " ".join(str(scene.get("image_prompt", "")).lower().split())
+        for scene in scenes
+    }
+    if len(scenes) != 4 or len(visual_prompts) != 4:
+        failures.append("Video scenes must contain four distinct visual prompts.")
+
     harmful_terms = [
-        "pathetic",
-        "loser",
-        "worthless",
-        "lazy",
-        "punish yourself",
-        "you should be ashamed",
+        "pathetic", "loser", "worthless", "lazy",
+        "punish yourself", "you should be ashamed",
     ]
-
     lowered = all_text.lower()
-
     for term in harmful_terms:
         if term in lowered:
-            failures.append(
-                f"Potentially shaming language found: {term}"
-            )
+            failures.append(f"Potentially shaming language found: {term}")
 
     if failures:
-        raise RuntimeError(
-            "Quality checks failed:\n- "
-            + "\n- ".join(failures)
-        )
+        raise RuntimeError("Quality checks failed:\n- " + "\n- ".join(failures))
 
     return {
         "status": "passed",
         "checks": [
-            "Editorial image dimensions",
-            "Video file and duration",
+            *output_validation["checks"],
             "Generated text brand spelling",
+            "Four distinct scene visual prompts",
             "Basic non-shaming language check",
         ],
+        "media_metadata": output_validation["metadata"],
         "manual_review_required": True,
         "manual_review_note": (
-            "Automated checks cannot reliably detect "
-            "watermarks, poor composition or visual defects. "
-            "Review both assets before publishing."
+            "Automated checks cannot reliably detect watermarks, poor composition "
+            "or visual defects. Review both assets before publishing."
         ),
     }
 
 
 async def run_pipeline():
+    run_id = f"run_{int(time.time())}"
+    run_manifest = new_run_manifest(run_id)
+    manifest_path = OUTPUT / "production_run.json"
+    save_run_manifest(manifest_path, run_manifest)
+    update_stage(run_manifest, "tool_preflight", "started")
+    save_run_manifest(manifest_path, run_manifest)
     require_tools()
+    update_stage(run_manifest, "tool_preflight", "completed")
+    save_run_manifest(manifest_path, run_manifest)
 
     brand = load_json(
         ROOT / "brand_config.json",
@@ -799,9 +896,25 @@ async def run_pipeline():
     if not isinstance(history, list):
         history = []
 
+    update_stage(run_manifest, "editorial_plan", "started")
+    save_run_manifest(manifest_path, run_manifest)
     print("1. Creating editorial plan...")
 
     plan = generate_editorial_plan(brand, history)
+    editorial_quality = evaluate_editorial_plan(plan)
+    update_stage(run_manifest, "editorial_plan", "completed", "Editorial plan created and scored")
+    save_run_manifest(manifest_path, run_manifest)
+    quality_score = editorial_quality["score"]
+    quality_max = editorial_quality["max_score"]
+    quality_passed = editorial_quality["checks_passed"]
+    quality_total = editorial_quality["checks_total"]
+    print(f"Editorial quality: {quality_score}/{quality_max} ({quality_passed}/{quality_total} checks)")
+    if editorial_quality["warnings"]:
+        print("Editorial warnings:")
+        for warning in editorial_quality["warnings"]:
+            print(f"- {warning}")
+    ASSET_ATTRIBUTIONS.clear()
+    _USED_ASSET_IDS.clear()
 
     with tempfile.TemporaryDirectory(
         prefix="nur_media_"
@@ -809,6 +922,8 @@ async def run_pipeline():
 
         temp = Path(temporary_directory)
 
+        update_stage(run_manifest, "image_generation", "started")
+        save_run_manifest(manifest_path, run_manifest)
         print("2. Generating editorial photograph...")
 
         graphic_photo = generate_photo(
@@ -818,6 +933,10 @@ async def run_pipeline():
             temp / "graphic_photo.jpg",
         )
 
+        update_stage(run_manifest, "image_generation", "completed")
+        save_run_manifest(manifest_path, run_manifest)
+        update_stage(run_manifest, "graphic_render", "started")
+        save_run_manifest(manifest_path, run_manifest)
         print("3. Building editorial graphic...")
 
         image_path = OUTPUT / "nur_post.png"
@@ -828,49 +947,108 @@ async def run_pipeline():
             graphic_photo,
         )
 
+        update_stage(run_manifest, "graphic_render", "completed")
+        save_run_manifest(manifest_path, run_manifest)
+        update_stage(run_manifest, "scene_rendering", "started")
+        save_run_manifest(manifest_path, run_manifest)
         print("4. Producing cinematic scenes...")
 
         segments = []
-
         for index, scene in enumerate(
             plan["video"]["scenes"]
         ):
             print(f"Scene {index + 1}/4")
 
-            photo = generate_photo(
-                scene["image_prompt"],
-                WIDTH,
-                HEIGHT,
-                temp / f"scene_{index}.jpg",
-            )
+            clip = None
+            if os.getenv("PIXABAY_API_KEY", "").strip():
+                try:
+                    print("Searching for real portrait video footage...")
+                    clip = search_pixabay_video(
+                        build_stock_search_query(
+                            scene["image_prompt"], narration=scene.get("voiceover", "")
+                        ),
+                        temp / f"scene_{index}.mp4",
+                        registry=ASSET_ATTRIBUTIONS,
+                        exclude_asset_ids={
+                            str(item.get("asset_id")) for item in ASSET_ATTRIBUTIONS
+                            if item.get("asset_id") is not None
+                        },
+                    )
+                except Exception as exc:
+                    print(f"Stock video unavailable for scene {index + 1}: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
 
-            frame = build_scene_frame(
-                photo,
-                scene,
-                temp / f"frame_{index}.jpg",
-            )
+            photo = None
+            frame = None
+            overlay = None
+            if clip is None:
+                scene_with_continuity = dict(scene)
+                scene_with_continuity["sequence_direction"] = scene_sequence_direction(
+                    index, len(plan["video"]["scenes"])
+                )
+                photo = generate_photo(
+                    scene["image_prompt"],
+                    WIDTH,
+                    HEIGHT,
+                    temp / f"scene_{index}.jpg",
+                    scene=scene_with_continuity,
+                )
+                frame = build_scene_frame(
+                    photo,
+                    scene,
+                    temp / f"frame_{index}.jpg",
+                    scene_index=index,
+                    visual_style=plan["video"].get("visual_style", "cinematic_documentary"),
+                )
+            else:
+                overlay = render_scene_overlay(
+                    scene,
+                    temp / f"overlay_{index}.png",
+                    scene_index=index,
+                    visual_style=plan["video"].get("visual_style", "cinematic_documentary"),
+                )
 
             audio = temp / f"voice_{index}.mp3"
-
-            await make_voiceover(
-                scene["voiceover"],
-                audio,
-            )
-
+            await make_voiceover(scene["voiceover"], audio)
             duration = probe_duration(audio) + 0.6
-
             segment = temp / f"segment_{index}.mp4"
+            agnes_clip = None
 
-            make_video_segment(
-                frame,
-                audio,
-                segment,
-                duration,
-                zoom=True,
-            )
+            # Animate only Nūr-generated stills. Existing stock video remains the
+            # first choice, and the local FFmpeg still-image path remains fallback.
+            if clip is None and photo is not None:
+                agnes_clip = generate_agnes_scene_clip(
+                    photo,
+                    scene["image_prompt"],
+                    temp / f"agnes_scene_{index}.mp4",
+                    duration,
+                    logger=lambda message: print(f"Scene {index + 1}: {message}"),
+                )
+
+            if clip is not None or agnes_clip is not None:
+                if overlay is None:
+                    overlay = render_scene_overlay(
+                        scene,
+                        temp / f"overlay_{index}.png",
+                        scene_index=index,
+                        visual_style=plan["video"].get("visual_style", "cinematic_documentary"),
+                    )
+                source_clip = clip if clip is not None else agnes_clip
+                make_video_segment_from_clip(
+                    source_clip, overlay, audio, segment, duration,
+                    scene_index=index,
+                    visual_style=plan["video"].get("visual_style", "cinematic_documentary"),
+                )
+            else:
+                make_video_segment(
+                    frame, audio, segment, duration,
+                    zoom=True, scene_index=index,
+                    movement=scene.get("movement", "slow push in"),
+                )
 
             segments.append(segment)
 
+        update_stage(run_manifest, "scene_rendering", "completed", f"{len(segments)} scenes rendered")
+        save_run_manifest(manifest_path, run_manifest)
         print("5. Creating closing card...")
 
         end_card = create_end_card(
@@ -898,64 +1076,20 @@ async def run_pipeline():
 
         segments.append(end_segment)
 
-        print("6. Combining cinematic scenes...")
-
-        concat_list = temp / "segments.txt"
-
-        concat_list.write_text(
-            "".join(
-                f"file '{segment.as_posix()}'\n"
-                for segment in segments
-            ),
-            encoding="utf-8",
-        )
-
-        raw_video = temp / "combined.mp4"
-
-        run_command([
-            "ffmpeg", "-y",
-            "-f", "concat",
-            "-safe", "0",
-            "-i", str(concat_list),
-            "-c:v", "libx264",
-            "-preset", "medium",
-            "-crf", "19",
-            "-pix_fmt", "yuv420p",
-            "-c:a", "aac",
-            "-b:a", "192k",
-            str(raw_video),
-        ])
-
-        duration = probe_duration(raw_video)
-
-        print("7. Adding ambient sound...")
-
-        ambient = temp / "ambient.wav"
-
-        make_ambient_sound(
-            duration,
-            ambient,
-        )
-
+        update_stage(run_manifest, "end_card", "started")
+        save_run_manifest(manifest_path, run_manifest)
+        update_stage(run_manifest, "end_card", "completed")
+        save_run_manifest(manifest_path, run_manifest)
+        print("6. Joining scenes with restrained crossfades...")
         video_path = OUTPUT / "nur_reel.mp4"
+        join_video_segments(segments, video_path, transitions=[scene.get("transition", "fade") for scene in plan["video"]["scenes"]] + ["fade"])
 
-        run_command([
-            "ffmpeg", "-y",
-            "-i", str(raw_video),
-            "-i", str(ambient),
-            "-filter_complex",
-            "[1:a]volume=0.12[bg];"
-            "[0:a][bg]amix=inputs=2:duration=first:"
-            "dropout_transition=2[a]",
-            "-map", "0:v:0",
-            "-map", "[a]",
-            "-c:v", "copy",
-            "-c:a", "aac",
-            "-b:a", "192k",
-            "-shortest",
-            str(video_path),
-        ])
-
+        update_stage(run_manifest, "video_join", "completed")
+        run_manifest["outputs"]["image"] = str(image_path)
+        run_manifest["outputs"]["video"] = str(video_path)
+        save_run_manifest(manifest_path, run_manifest)
+        update_stage(run_manifest, "quality_checks", "started")
+        save_run_manifest(manifest_path, run_manifest)
         print("8. Running quality checks...")
 
         qa = run_qa(
@@ -970,10 +1104,19 @@ async def run_pipeline():
                 "topic": plan["topic_slug"],
                 "image_caption": plan["caption_image"],
                 "video_caption": plan["caption_video"],
+                "assets": ASSET_ATTRIBUTIONS,
+                "editorial_quality": editorial_quality,
+                "human_review": build_human_review_checklist(),
                 "qa": qa,
             },
         )
 
+        update_stage(run_manifest, "quality_checks", "completed", qa.get("status", "unknown"))
+        update_stage(run_manifest, "package_metadata", "completed")
+        run_manifest["outputs"]["package_metadata"] = str(OUTPUT / "latest_post.json")
+        run_manifest["status"] = "completed"
+        run_manifest["updated_at"] = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
+        save_run_manifest(manifest_path, run_manifest)
         history.append(plan["topic_slug"])
 
         save_json(
@@ -988,4 +1131,18 @@ async def run_pipeline():
 
 
 if __name__ == "__main__":
-    asyncio.run(run_pipeline())
+    try:
+        asyncio.run(run_pipeline())
+    except Exception as exc:
+        try:
+            manifest_path = OUTPUT / "production_run.json"
+            manifest = load_json(manifest_path, new_run_manifest("failed_run"))
+            record_failure(manifest, exc)
+            save_run_manifest(manifest_path, manifest)
+        except Exception as manifest_error:
+            print(f"Could not save production failure manifest: {type(manifest_error).__name__}")
+        # Do not let Python's final traceback print a raw requests/FFmpeg
+        # exception (which can contain authenticated URLs or provider payloads).
+        raise RuntimeError(
+            f"Production run failed: {sanitize_diagnostic_text(exc, 500)}"
+        ) from None
