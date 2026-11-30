@@ -30,7 +30,7 @@ def apply_original_story_policy(video: dict) -> dict:
         character = {}
     character["character_id"] = CHARACTER_ID
     character["description"] = CHARACTER_DESCRIPTION
-    character["reference_status"] = "text_guidance_only"
+    character["reference_status"] = "provider_reference_pending"
     video["character"] = character
 
     scenes = video.get("scenes")
