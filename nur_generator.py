@@ -22,6 +22,7 @@ from visual_providers import generate_gemini_image, search_pixabay_photo, search
 from cloudflare_visuals import generate_klein_image as generate_cloudflare_image
 from visual_prompting import compose_generation_prompt, build_stock_search_query
 from visual_continuity import scene_sequence_direction
+from story_mode import apply_original_story_policy
 from storytelling import build_audience_connection_direction
 from editorial_quality import evaluate_editorial_plan
 from human_review import build_human_review_checklist
@@ -323,7 +324,7 @@ def _generate_local_illustration(prompt, width, height, destination):
     return Path(destination)
 
 
-def generate_photo(prompt,width,height,destination,scene=None):
+def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True):
     """Use composed visual prompts, then existing licensed fallbacks."""
     destination = Path(destination)
     scene = scene if isinstance(scene, dict) else {}
@@ -360,7 +361,7 @@ def generate_photo(prompt,width,height,destination,scene=None):
             return enhance_photo(path)
         except Exception as exc:
             print(f"Gemini image generation unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
-    if os.getenv("PIXABAY_API_KEY", "").strip():
+    if allow_stock and os.getenv("PIXABAY_API_KEY", "").strip():
         try:
             print("Searching Pixabay for a licensed editorial photograph...")
             path = search_pixabay_photo(
@@ -374,13 +375,15 @@ def generate_photo(prompt,width,height,destination,scene=None):
             return enhance_photo(path)
         except Exception as exc:
             print(f"Pixabay photo search unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
-    import re
-    query = stock_query
-    try:
-        path = _search_commons(query,width,height,destination)
-    except Exception as exc:
-        print(f"Wikimedia Commons unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
-        print("Using original Nūr editorial illustration fallback; this is not a photograph.")
+    if allow_stock:
+        try:
+            path = _search_commons(stock_query,width,height,destination)
+        except Exception as exc:
+            print(f"Wikimedia Commons unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
+            print("Using original Nūr editorial illustration fallback; this is not a photograph.")
+            path = _generate_local_illustration(prompt,width,height,destination)
+    else:
+        print("Stock sources disabled for original character-story mode; using original generation or local artwork.")
         path = _generate_local_illustration(prompt,width,height,destination)
     return enhance_photo(path)
 
@@ -449,6 +452,7 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
             scene["beat"] = canonical_beats[scene_index]
             for field, value in scene_defaults_for_beat(scene).items():
                 scene.setdefault(field, value)
+        plan["video"] = apply_original_story_policy(plan["video"])
         visual_prompts = {
             " ".join(str(scene["image_prompt"]).lower().split())
             for scene in scenes
@@ -931,6 +935,7 @@ async def run_pipeline():
             872,
             440,
             temp / "graphic_photo.jpg",
+            allow_stock=False,
         )
 
         update_stage(run_manifest, "image_generation", "completed")
@@ -960,9 +965,11 @@ async def run_pipeline():
             print(f"Scene {index + 1}/4")
 
             clip = None
-            if os.getenv("PIXABAY_API_KEY", "").strip():
+            if (plan["video"].get("visual_source_policy") != "original_only"
+                    and scene.get("visual_asset_type") == "licensed_stock_video"
+                    and os.getenv("PIXABAY_API_KEY", "").strip()):
                 try:
-                    print("Searching for real portrait video footage...")
+                    print("Searching for explicitly approved licensed footage...")
                     clip = search_pixabay_video(
                         build_stock_search_query(
                             scene["image_prompt"], narration=scene.get("voiceover", "")
@@ -991,6 +998,7 @@ async def run_pipeline():
                     HEIGHT,
                     temp / f"scene_{index}.jpg",
                     scene=scene_with_continuity,
+                    allow_stock=False,
                 )
                 frame = build_scene_frame(
                     photo,
