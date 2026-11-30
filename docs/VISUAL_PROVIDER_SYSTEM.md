@@ -116,3 +116,8 @@ Official references:
 - The brand system does not recolour source photography or footage; colour remains in graphic overlays, typography and accents.
 - Added tests for canonical hex and RGB values and invalid palette lookups.
 - No API, dependency, credential, generation cost or publishing behaviour changed.
+
+
+## Original character-story mode
+
+The generator now renders the recurring fictional lead as original illustrated scenes when reference-conditioned image generation is unavailable. When Cloudflare FLUX.2 Klein is enabled and the free-plan confirmation is present, it first creates one character reference, downsizes it below 512×512, and supplies that reference to each of the four scene calls. This uses the existing five-image per-run cap (one reference plus four scenes); the poster is generated locally and does not consume a provider request. No stock video or stock photograph fallback is permitted in this mode. The manifest records reference status and SHA-256 fingerprint. Text guidance or local illustration must not be described as reference-conditioned AI continuity.
