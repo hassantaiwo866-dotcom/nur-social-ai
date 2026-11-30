@@ -53,7 +53,7 @@ For production, also set `NUR_APP_ACCESS_USER` and a random `NUR_APP_ACCESS_PASS
 - The first scene image is reused for the campaign poster so the job stays within the five-image Cloudflare per-run cap.
 - The workflow uses FFmpeg for motion/assembly. Agnes AI video motion is disabled pending separate pricing/access verification; this is not yet an all-scenes AI-video model workflow.
 - A private artifact is retained for seven days. It is a review package, not a published post.
-- The local Studio needs a fine-grained `NUR_GITHUB_TOKEN` with Actions read/write permission for this repository to dispatch the workflow and read the artifact.
+- The local Studio needs a fine-grained `NUR_GITHUB_TOKEN` with Actions read/write permission for this repository to dispatch the workflow and read the artifact. When the user chooses **Generate & produce with connected AI**, no local Gemini/Groq/Cloudflare credentials are needed. The separate instant storyboard/copy/image endpoints still use local server environment credentials.
 
 ## Not yet integrated
 
