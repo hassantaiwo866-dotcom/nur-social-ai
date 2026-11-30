@@ -11,7 +11,7 @@ Nūr's visual pipeline must use topic-matched, high-quality visual material rath
 - **Agnes AI (under investigation; not currently integrated)**: Agnes publishes an OpenAI-compatible image/video API. Its current public materials identify `agnes-image-2.5-flash` and `agnes-video-2.5-flash`; an independent free-tier tracker reports both as free, while Agnes's own model reference explicitly describes the video Flash price as a limited-time `$0/sec` promotion. Do not treat this as a guaranteed daily allowance. Confirm the current model price and free-key access in the Agnes Platform console before sending production requests.
 
 ## Quality and safety rules
-- Prefer real, relevant portrait footage for story-driven video when a suitable clip is available.
+- Original character-story mode is stock-free: Pixabay and Wikimedia assets must not replace story scenes. Stock media is permitted only in a separately selected non-story editorial format.
 - Prefer AI-generated images when the desired scene is unavailable in stock libraries or would otherwise be visually incoherent.
 - Never label an AI image as a photograph captured by a human.
 - Keep source, creator, asset ID, licence and source page in the media manifest where supplied.
