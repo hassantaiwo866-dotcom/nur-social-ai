@@ -417,7 +417,7 @@ video must contain a title and exactly four scenes.
 Each scene must contain beat, voiceover, on_screen_text, image_prompt, camera_direction, movement, visual_asset_type, transition and sound_effect.
 Use Hook/Open Loop in scene 1, Development in scene 2, Re-hook in scene 3, and Payoff in scene 4.
 Add video.visual_style selected from cinematic_documentary, tactile_editorial_collage, or hybrid_documentary_collage.
-Default to calm premium cinematic documentary with restrained tactile accents. Scene prompts must describe actual footage/image content, not graphics.
+Use original_character_story mode: all four scenes follow one recurring fictional lead. Do not use stock footage or stock-photo fallbacks. Build a coherent beginning, tension, turning point and practical resolution. Scene prompts must describe original scene action.
 Make the four visual scenes noticeably different, realistic and cinematic. Avoid generic gradients, empty green backgrounds and abstract shapes.
 {build_audience_connection_direction()}
 """
