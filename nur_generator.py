@@ -23,7 +23,7 @@ from cloudflare_visuals import generate_klein_image as generate_cloudflare_image
 from visual_prompting import compose_generation_prompt, build_stock_search_query
 from visual_continuity import scene_sequence_direction
 from story_mode import apply_original_story_policy, CHARACTER_ID, CHARACTER_DESCRIPTION
-from character_story_art import render_character_scene, make_reference_thumbnail, reference_fingerprint
+from character_story_art import render_character_scene, make_reference_thumbnail, reference_fingerprint, generate_consistent_scene_set
 from storytelling import build_audience_connection_direction
 from editorial_quality import evaluate_editorial_plan
 from human_review import build_human_review_checklist
@@ -362,7 +362,9 @@ def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True,a
             })
             return enhance_photo(path)
         except Exception as exc:
-            print(f"Cloudflare image generation unavailable; using existing fallbacks: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
+            print(f"Cloudflare image generation unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
+            if character_story and reference_images:
+                raise RuntimeError("Reference-conditioned scene generation failed; refusing mixed visual continuity.") from None
     if (not character_story
             and os.getenv("NUR_FREE_ONLY", "true").strip().lower() in ("0", "false", "no")
             and os.getenv("ENABLE_GEMINI_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes")):
@@ -1023,7 +1025,44 @@ async def run_pipeline():
         save_run_manifest(manifest_path, run_manifest)
         update_stage(run_manifest, "scene_rendering", "started")
         save_run_manifest(manifest_path, run_manifest)
-        print("4. Producing cinematic scenes...")
+        print("4. Preparing a consistent four-scene character sequence...")
+
+        scene_asset_start = len(ASSET_ATTRIBUTIONS)
+
+        def _conditioned_scene(scene, index, destination, reference):
+            scene_context = dict(scene)
+            scene_context["sequence_direction"] = scene_sequence_direction(index, len(plan["video"]["scenes"]))
+            scene_context["scene_index"] = index
+            return generate_photo(
+                scene["image_prompt"], WIDTH, HEIGHT, destination,
+                scene=scene_context, allow_stock=False, allow_cloudflare=True,
+                reference_images=[reference], character_story=True,
+            )
+
+        scene_set = generate_consistent_scene_set(
+            plan["video"]["scenes"], temp / "story_scenes", WIDTH, HEIGHT,
+            reference_image=character_reference,
+            conditioned_generator=_conditioned_scene if character_reference else None,
+        )
+        if scene_set["source"] == "local_illustration":
+            # Discard partial AI-scene provenance if even one conditioned scene failed.
+            del ASSET_ATTRIBUTIONS[scene_asset_start:]
+            for index, scene in enumerate(plan["video"]["scenes"]):
+                ASSET_ATTRIBUTIONS.append({
+                    "provider":"Nūr Social AI local character illustrator",
+                    "asset_id":reference_fingerprint(scene_set["images"][index])[:16],
+                    "creator":"Generated locally by Nūr Social AI",
+                    "source_page":None, "license":"Original generated artwork", "license_url":None,
+                    "media_type":"original_character_illustration", "character_id":CHARACTER_ID,
+                    "scene_index":index, "reference_conditioned":False,
+                })
+            if character_reference:
+                run_manifest["story_mode"]["reference_status"] = "generated_but_scene_conditioning_failed"
+            else:
+                run_manifest["story_mode"]["reference_status"] = "local_consistent_illustration_fallback"
+        run_manifest["story_mode"]["scene_visual_source"] = scene_set["source"]
+        run_manifest["story_mode"]["scene_fallback_reason"] = scene_set["fallback_reason"]
+        save_run_manifest(manifest_path, run_manifest)
 
         segments = []
         for index, scene in enumerate(
@@ -1055,22 +1094,7 @@ async def run_pipeline():
             frame = None
             overlay = None
             if clip is None:
-                scene_with_continuity = dict(scene)
-                scene_with_continuity["sequence_direction"] = scene_sequence_direction(
-                    index, len(plan["video"]["scenes"])
-                )
-                scene_with_continuity["scene_index"] = index
-                photo = generate_photo(
-                    scene["image_prompt"],
-                    WIDTH,
-                    HEIGHT,
-                    temp / f"scene_{index}.jpg",
-                    scene=scene_with_continuity,
-                    allow_stock=False,
-                    allow_cloudflare=bool(character_reference),
-                    reference_images=[character_reference] if character_reference else None,
-                    character_story=True,
-                )
+                photo = scene_set["images"][index]
                 frame = build_scene_frame(
                     photo,
                     scene,

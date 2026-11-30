@@ -35,6 +35,29 @@ class CharacterStoryArtTests(unittest.TestCase):
                 self.assertLess(image.height, 512)
             self.assertEqual(len(reference_fingerprint(target)), 64)
 
+    def test_scene_set_falls_back_all_four_scenes_if_one_reference_call_fails(self):
+        from character_story_art import generate_consistent_scene_set
+        with tempfile.TemporaryDirectory() as folder:
+            scenes = [{"image_prompt": f"Scene {index} at a desk"} for index in range(4)]
+            calls = []
+            def generate(scene, index, destination, reference):
+                calls.append(index)
+                if index == 2:
+                    raise RuntimeError("provider unavailable")
+                Image.new("RGB", (540, 960), "#0B5D3B").save(destination)
+                return destination
+            reference = Path(folder) / "reference.jpg"
+            Image.new("RGB", (384, 384)).save(reference)
+            result = generate_consistent_scene_set(
+                scenes, Path(folder) / "set", 540, 960,
+                reference_image=reference, conditioned_generator=generate,
+            )
+            self.assertEqual(result["source"], "local_illustration")
+            self.assertEqual(result["fallback_reason"], "RuntimeError")
+            self.assertEqual(len(result["images"]), 4)
+            self.assertTrue(all(path.is_file() for path in result["images"]))
+            self.assertEqual(calls, [0, 1, 2])
+
     def test_character_identity_is_stable_and_nonempty(self):
         self.assertEqual(CHARACTER_ID, "nur_lead_01")
         self.assertGreater(len(CHARACTER_DESCRIPTION), 100)

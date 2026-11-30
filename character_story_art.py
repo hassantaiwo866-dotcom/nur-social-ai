@@ -139,3 +139,42 @@ def make_reference_thumbnail(source: str | Path, destination: str | Path) -> Pat
 
 def reference_fingerprint(path: str | Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def generate_consistent_scene_set(scenes, directory, width, height, *,
+                                 reference_image=None, conditioned_generator=None):
+    """Generate all four scenes with one source strategy, never a mixed fallback.
+
+    If any reference-conditioned scene fails, partial outputs are discarded and
+    all four scenes are rendered locally with the same recurring character.
+    """
+    if not isinstance(scenes, list) or len(scenes) != 4:
+        raise ValueError("A consistent character story requires exactly four scenes.")
+    root = Path(directory)
+    root.mkdir(parents=True, exist_ok=True)
+    generated = []
+    if reference_image is not None and callable(conditioned_generator):
+        try:
+            for index, scene in enumerate(scenes):
+                destination = root / f"scene_{index}.jpg"
+                result = conditioned_generator(scene, index, destination, reference_image)
+                result = Path(result)
+                if not result.is_file():
+                    raise RuntimeError("A reference-conditioned scene was not created.")
+                generated.append(result)
+            return {"images": generated, "source": "reference_conditioned", "fallback_reason": None}
+        except Exception as exc:
+            for path in generated:
+                path.unlink(missing_ok=True)
+            for index in range(len(scenes)):
+                (root / f"scene_{index}.jpg").unlink(missing_ok=True)
+            fallback_reason = type(exc).__name__
+    else:
+        fallback_reason = None
+
+    local = []
+    for index, scene in enumerate(scenes):
+        prompt = str(scene.get("image_prompt", ""))
+        destination = root / f"scene_{index}.jpg"
+        local.append(render_character_scene(prompt, width, height, destination, scene_index=index))
+    return {"images": local, "source": "local_illustration", "fallback_reason": fallback_reason}
