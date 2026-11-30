@@ -21,3 +21,11 @@ GitHub Actions secrets are not automatically copied to a local computer. Add pro
 Production deployments must also set `NUR_APP_ACCESS_USER` and a random `NUR_APP_ACCESS_PASSWORD` of at least 20 characters. The app fails closed when production authentication is not configured.
 
 See [the repository web studio guide](../docs/WEB_STUDIO.md) for architecture, validation and current limitations.
+
+## Private production from the Studio
+
+The Creative Director can submit a reviewed four-scene storyboard to the private GitHub Actions workflow. The workflow uses the repository's existing Gemini, Groq and Cloudflare Actions secrets, then uploads a private review package. It never publishes to social platforms.
+
+For this bridge, create a fine-grained personal access token scoped only to `hassantaiwo866-dotcom/nur-social-ai` with **Actions: Read and write** repository permission. Add it as `NUR_GITHUB_TOKEN` in your local `.env.local`. This token is not an AI provider key; it only dispatches the workflow and reads its status/artifact. Do not paste it into chat or commit it.
+
+The local Studio's direct Creative Director, copy and image endpoints still call their configured provider adapters. If you want those actions to use GitHub Actions secrets without duplicating provider keys locally, they need the separate remote AI request bridge; the private video-production handoff alone does not provide that. The Studio production workflow currently uses AI-generated scene stills and FFmpeg motion. Agnes AI video motion is disabled until its current pricing and access are separately verified.
