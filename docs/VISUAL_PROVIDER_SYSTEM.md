@@ -94,7 +94,7 @@ Official references:
 - Nūr-generated FLUX images remain local until the video stage.
 - `scene_video_provider.py` reads the selected local PNG/JPEG/WebP image, enforces a 10 MiB maximum, Base64-encodes it, and passes it to Agnes Video 2.5 Flash using `first_frame` with `mode: img2video`.
 - No public URL, temporary hosting, storage account, bucket, signed URL, or R2 credential is required.
-- Existing stock video remains preferred; Agnes is opt-in; local FFmpeg still-motion is the fallback.
+- Original character-story mode does not use stock video. Agnes remains opt-in; local FFmpeg still-motion is the fallback.
 
 ### Safety limits
 - Disabled unless `ENABLE_AGNES_VIDEO_GENERATION=true` and the existing free-price confirmation is present in the Agnes adapter.
@@ -121,3 +121,7 @@ Official references:
 ## Original character-story mode
 
 The generator now renders the recurring fictional lead as original illustrated scenes when reference-conditioned image generation is unavailable. When Cloudflare FLUX.2 Klein is enabled and the free-plan confirmation is present, it first creates one character reference, downsizes it below 512×512, and supplies that reference to each of the four scene calls. This uses the existing five-image per-run cap (one reference plus four scenes); the poster is generated locally and does not consume a provider request. No stock video or stock photograph fallback is permitted in this mode. The manifest records reference status and SHA-256 fingerprint. Text guidance or local illustration must not be described as reference-conditioned AI continuity.
+
+## Original character-story mode
+
+The production generator creates one recurring fictional character reference when the guarded FLUX.2 Klein provider is enabled, resizes the reference below 512×512, and passes it to each of the four original scene-generation calls. The one-reference-plus-four-scenes plan fits the existing five-image per-run cap. The poster does not consume a provider request. If the reference provider is unavailable, the generator uses a deterministic local character illustration with the same fixed character design and records that it is not reference-conditioned. No stock video, stock photograph or Wikimedia Commons asset may replace a story scene. Human review remains required; visual identity still needs manual confirmation in the rendered pilot.
