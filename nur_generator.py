@@ -454,9 +454,9 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
     campaign_brief = os.environ.get("NUR_STUDIO_BRIEF", "").strip()
     if campaign_brief:
         user_prompt += (
-            "\\nSTUDIO CAMPAIGN BRIEF (follow this direction while preserving Nūr's safety and brand rules):\\n"
+            "\nSTUDIO CAMPAIGN BRIEF (follow this direction while preserving Nūr's safety and brand rules):\n"
             + sanitize_diagnostic_text(campaign_brief, 1800)
-            + "\\nUse the brief to shape the story, audience insight, scene actions, cinematography, lighting, sound and practical payoff.\\n"
+            + "\\nUse the brief to shape the story, audience insight, scene actions, cinematography, lighting, sound and practical payoff.\n"
         )
 
     def validate_plan(plan):
@@ -939,7 +939,7 @@ def run_qa(image_path, video_path, plan):
 
 
 async def run_pipeline():
-    run_id = f"run_{int(time.time())}"
+    run_id = os.getenv("NUR_STUDIO_REQUEST_ID", "").strip() or f"run_{int(time.time())}"
     run_manifest = new_run_manifest(run_id)
     manifest_path = OUTPUT / "production_run.json"
     save_run_manifest(manifest_path, run_manifest)
