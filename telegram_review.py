@@ -84,18 +84,18 @@ def deliver_review(
 
 def _upload(token, chat_id, endpoint, field_name, file_path, caption, request_post):
     url = f"{TELEGRAM_API}/bot{token}/{endpoint}"
-    with open(file_path, "rb") as media:
-        response = request_post(
-            url,
-            data={"chat_id": chat_id, "caption": caption[:1024]},
-            files={field_name: media},
-            timeout=180,
-        )
+    from production_reliability import sanitize_diagnostic_text
     try:
+        with open(file_path, "rb") as media:
+            response = request_post(
+                url,
+                data={"chat_id": chat_id, "caption": caption[:1024]},
+                files={field_name: media},
+                timeout=180,
+            )
         response.raise_for_status()
         result = response.json()
     except requests.RequestException as exc:
-        from production_reliability import sanitize_diagnostic_text
         raise RuntimeError(
             f"Telegram review request failed: {sanitize_diagnostic_text(exc, 300)}"
         ) from None
