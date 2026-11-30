@@ -206,11 +206,16 @@ def derive_editorial_topic_slug(plan):
     return (slug or "nur-editorial")[:72].strip("-") or "nur-editorial"
 
 
+def _groq_model_id(item):
+    """Keep the exact provider model ID, including its required organisation prefix."""
+    return str(item.get("id") or item.get("name") or "").strip()
+
+
 def discover_groq_model(api_key, preferred=None):
     r=requests.get("https://api.groq.com/openai/v1/models",
         headers={"Authorization":f"Bearer {api_key}"},timeout=30)
     r.raise_for_status()
-    names=[_model_name(m) for m in r.json().get("data",[]) if m.get("active",True)]
+    names=[_groq_model_id(m) for m in r.json().get("data",[]) if m.get("active",True)]
     if not names: raise RuntimeError("Groq account exposes no active models.")
 
     # Avoid tiny or specialised models for multi-field editorial JSON. They are
@@ -250,6 +255,38 @@ def provider_error(response):
     try: detail=response.json()
     except ValueError: detail=response.text
     return sanitize_diagnostic_text(f"HTTP {response.status_code}: {str(detail)[:500]}", 500)
+
+
+def post_gemini_with_retries(url, *, attempts=3, **request_kwargs):
+    """Retry transient HTTP and transport failures without exceeding the attempt limit."""
+    transient_statuses = (429, 500, 502, 503, 504)
+    for attempt in range(attempts):
+        try:
+            response = requests.post(url, **request_kwargs)
+        except (requests.Timeout, requests.ConnectionError) as error:
+            if attempt == attempts - 1:
+                raise RuntimeError(
+                    f"Gemini request failed after {attempts} attempts ({type(error).__name__})."
+                ) from None
+            delay = 2 ** attempt
+            print(
+                f"Gemini transport {type(error).__name__}; "
+                f"retrying in {delay}s (attempt {attempt + 2}/{attempts})."
+            )
+            time.sleep(delay)
+            continue
+
+        if response.status_code not in transient_statuses or attempt == attempts - 1:
+            return response
+
+        delay = 2 ** attempt
+        print(
+            f"Gemini returned transient HTTP {response.status_code}; "
+            f"retrying in {delay}s (attempt {attempt + 2}/{attempts})."
+        )
+        time.sleep(delay)
+
+    raise RuntimeError("Gemini request ended without a response.")
 
 
 ASSET_ATTRIBUTIONS=[]
@@ -607,22 +644,12 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
                     "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
                     "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
                 }
-                response = None
-                for attempt in range(3):
-                    response = requests.post(
-                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                        headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
-                        json=gemini_payload,
-                        timeout=(45, 60),
-                    )
-                    if response.status_code not in (429, 500, 502, 503, 504) or attempt == 2:
-                        break
-                    delay = 2 ** attempt
-                    print(
-                        f"Gemini returned transient HTTP {response.status_code}; "
-                        f"retrying in {delay}s (attempt {attempt + 2}/3)."
-                    )
-                    time.sleep(delay)
+                response = post_gemini_with_retries(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
+                    json=gemini_payload,
+                    timeout=(45, 60),
+                )
                 if not response.ok: raise RuntimeError(provider_error(response))
                 raw = response.json()["candidates"][0]["content"]["parts"][0]["text"]
             else:
