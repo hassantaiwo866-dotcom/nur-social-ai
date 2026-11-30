@@ -35,6 +35,13 @@ class OriginalStoryPolicyTests(unittest.TestCase):
             for scene in video["scenes"]
         ))
 
+    def test_scene_directions_vary_while_character_identity_stays_fixed(self):
+        video = apply_original_story_policy(self.make_video())
+        scenes = video["scenes"]
+        self.assertEqual(len({scene["composition"] for scene in scenes}), 4)
+        self.assertTrue(all(scene["character_direction"] == CHARACTER_DESCRIPTION for scene in scenes))
+        self.assertTrue(all(scene["visual_asset_type"] == "original_character_scene" for scene in scenes))
+
     def test_policy_is_idempotent(self):
         video = self.make_video()
         once = apply_original_story_policy(video)

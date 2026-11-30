@@ -335,6 +335,9 @@ def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True,a
         movement=scene.get("movement", ""),
         beat=scene.get("beat", ""),
         sequence_direction=scene.get("sequence_direction", ""),
+        character_direction=scene.get("character_direction", CHARACTER_DESCRIPTION if character_story else ""),
+        composition=scene.get("composition", "full_frame"),
+        depth_treatment=scene.get("depth_treatment", "natural_cinematic"),
     )
     stock_query = build_stock_search_query(
         prompt, narration=scene.get("voiceover", "")
@@ -871,6 +874,8 @@ def run_qa(image_path, video_path, plan):
             failures.append("Story video must use original-character-only visual sourcing.")
         if any(scene.get("visual_asset_type") != "original_character_scene" for scene in scenes):
             failures.append("Story scene contains a non-original visual source policy.")
+        if any(item.get("media_type") in ("stock_video", "stock_photograph") for item in ASSET_ATTRIBUTIONS):
+            failures.append("Stock media was recorded in an original-character story run.")
 
     harmful_terms = [
         "pathetic", "loser", "worthless", "lazy",

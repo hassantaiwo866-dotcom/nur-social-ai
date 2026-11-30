@@ -36,11 +36,22 @@ def apply_original_story_policy(video: dict) -> dict:
     scenes = video.get("scenes")
     if not isinstance(scenes, list):
         raise ValueError("video scenes must be a list")
-    for scene in scenes:
+    scene_directions = (
+        ("over_shoulder", "soft_depth", "Intimate close over-the-shoulder framing; the lead and phone remain readable."),
+        ("full_frame", "environmental_depth", "Medium framing in the same established room; show the next believable consequence."),
+        ("cinematic_detail", "soft_depth", "Close detail of the lead choosing to put the phone down; preserve the same sleeves and hands."),
+        ("wide_environment", "natural_cinematic", "Wider hopeful composition with the same lead taking a grounded next step."),
+    )
+    for index, scene in enumerate(scenes):
         if not isinstance(scene, dict):
             raise ValueError("each scene must be an object")
         scene["visual_asset_type"] = "original_character_scene"
         scene["character_id"] = CHARACTER_ID
+        composition, depth_treatment, camera_direction = scene_directions[index] if index < len(scene_directions) else ("full_frame", "natural_cinematic", "Keep the same visual world.")
+        scene.setdefault("composition", composition)
+        scene.setdefault("depth_treatment", depth_treatment)
+        scene.setdefault("camera_direction", camera_direction)
+        scene.setdefault("character_direction", CHARACTER_DESCRIPTION)
         prompt = str(scene.get("image_prompt", "")).strip()
         if prompt and CHARACTER_DESCRIPTION not in prompt:
             scene["image_prompt"] = (

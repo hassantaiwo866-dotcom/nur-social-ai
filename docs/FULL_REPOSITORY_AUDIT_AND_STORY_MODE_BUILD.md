@@ -3,7 +3,7 @@
 **Audit date:** 30 November 2026  
 **Audited source:** `main` at `2dc50f702e99d355f6afc73456d846886b7ed181` plus the latest topic-history commit visible during the audit  
 **Implementation branch:** `development`  
-**Status:** Audit findings recorded; story-mode implementation is in progress. This is not a production-readiness declaration.
+**Status:** Audit findings recorded; first implementation batch committed to `development`; CI fixes are being verified. This is not a production-readiness declaration.
 
 ## 1. Executive finding
 
@@ -138,3 +138,22 @@ A story-mode pilot is not complete until:
 - Human review approves the rendered result.
 
 **Release rule:** unit tests and a successful Actions run are necessary, but not sufficient. The rendered pilot must pass human review before the new story mode is treated as production-ready.
+
+
+## 9. Implementation progress on `development`
+
+- Added `story_mode.py` to force an original-only four-scene character story and stable lead metadata.
+- Added `character_story_art.py` for deterministic local illustrations of the same fictional lead across story-specific settings and poses.
+- Added a guarded FLUX.2 Klein reference workflow: one character reference, resized to 384×384, then supplied to each of four scene-generation calls. This is bounded by the existing five-image process cap.
+- The poster is rendered locally and does not consume a sixth provider request.
+- Story scenes disable Pixabay and Wikimedia fallback. Gemini image generation is not used for story mode because the current adapter does not accept the character reference.
+- Run manifest and asset metadata record character ID, reference status, reference fingerprint and whether each scene was reference-conditioned.
+- Output QA now rejects stock media in original-character story mode.
+- Restored discovery of the previously misplaced collage-renderer test.
+- Legacy editorial calls and legacy QA fixtures remain supported; story-only checks run only when the plan declares original-character story mode.
+
+### Integration decisions
+- PR #18 (`feature/cinematic-direction-foundation`) is 21 commits ahead and 98 behind current `main`; it diverged from the released production pipeline. It is not safe to merge wholesale. Relevant per-scene direction ideas are being ported selectively into `development` with stock-free story defaults.
+- The old stabilisation and Day 9 branches are behind `main` and contain no unique commits relative to the release baseline; no merge is required.
+- The old Klein integration branch is divergent, but the Klein adapter and tests are already present in `main`; its older branch is not merged.
+- Historical branches are retained as records. All new work stays on `development`.
