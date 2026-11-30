@@ -456,7 +456,7 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         user_prompt += (
             "\nSTUDIO CAMPAIGN BRIEF (follow this direction while preserving Nūr's safety and brand rules):\n"
             + sanitize_diagnostic_text(campaign_brief, 1800)
-            + "\\nUse the brief to shape the story, audience insight, scene actions, cinematography, lighting, sound and practical payoff.\n"
+            + "\nUse the brief to shape the story, audience insight, scene actions, cinematography, lighting, sound and practical payoff.\n"
         )
 
     def validate_plan(plan):
