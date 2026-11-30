@@ -45,7 +45,7 @@ For production, also set `NUR_APP_ACCESS_USER` and a random `NUR_APP_ACCESS_PASS
 
 ## Private production workflow
 
-- `.github/workflows/studio-production.yml` accepts either a reviewed four-scene Studio storyboard or a campaign brief through a manual workflow dispatch; a brief is expanded by Gemini/Groq on the Actions runner.
+- `.github/workflows/nur_schedule.yml` accepts either a reviewed four-scene Studio storyboard or a campaign brief through a manual workflow dispatch; a brief is expanded by Gemini/Groq on the Actions runner.
 - `studio_story_adapter.py` validates and converts the Studio schema to the existing Python renderer schema.
 - The Studio production API dispatches and polls the workflow using a repository-scoped `NUR_GITHUB_TOKEN`; it proxies the private ZIP artifact back to the browser.
 - The runner uses existing GitHub Actions secrets for Gemini, Groq and Cloudflare. Provider keys are not sent to the browser or copied into local `.env.local`.
