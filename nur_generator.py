@@ -25,7 +25,7 @@ from visual_continuity import scene_sequence_direction
 from storytelling import build_audience_connection_direction
 from editorial_quality import evaluate_editorial_plan
 from human_review import build_human_review_checklist
-from production_reliability import new_run_manifest, update_stage, record_failure, save_run_manifest
+from production_reliability import (\n    new_run_manifest, update_stage, record_failure, save_run_manifest,\n    sanitize_diagnostic_text,\n)
 from scene_video_provider import generate_agnes_scene_clip
 from brand_tokens import PALETTE_HEX, WORDMARK, TAGLINE
 
@@ -66,9 +66,11 @@ def run_command(command):
     )
 
     if result.returncode != 0:
+        # Subprocess output may contain provider URLs, request data or credentials.
+        # Keep diagnostics useful without echoing raw commands or stderr into Actions logs.
+        detail = sanitize_diagnostic_text(result.stderr, 500)
         raise RuntimeError(
-            f"Command failed: {' '.join(map(str, command))}\n"
-            f"{result.stderr[-3000:]}"
+            f"Command failed (exit {result.returncode}): {detail}"
         )
 
     return result.stdout.strip()
@@ -264,7 +266,7 @@ def _search_commons(query,width,height,destination):
                 "title":page.get("title"),"creator":_clean_metadata(meta.get("Attribution") or meta.get("Artist")),
                 "source_page":info.get("descriptionurl"),"license":lic,"license_url":licurl})
             return path
-        except Exception as exc: print(f"Skipping Commons result: {type(exc).__name__}: {str(exc)[:160]}")
+        except Exception as exc: print(f"Skipping Commons result: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
     raise RuntimeError("No unused Commons image with an accepted, identified licence was found.")
 
 
@@ -346,7 +348,7 @@ def generate_photo(prompt,width,height,destination,scene=None):
             })
             return enhance_photo(path)
         except Exception as exc:
-            print(f"Cloudflare image generation unavailable; using existing fallbacks: {type(exc).__name__}: {str(exc)[:240]}")
+            print(f"Cloudflare image generation unavailable; using existing fallbacks: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
     if (os.getenv("NUR_FREE_ONLY", "true").strip().lower() in ("0", "false", "no")
             and os.getenv("ENABLE_GEMINI_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes")):
         try:
@@ -354,7 +356,7 @@ def generate_photo(prompt,width,height,destination,scene=None):
             path = generate_gemini_image(generation_prompt, destination, width, height, registry=ASSET_ATTRIBUTIONS)
             return enhance_photo(path)
         except Exception as exc:
-            print(f"Gemini image generation unavailable: {type(exc).__name__}: {str(exc)[:240]}")
+            print(f"Gemini image generation unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
     if os.getenv("PIXABAY_API_KEY", "").strip():
         try:
             print("Searching Pixabay for a licensed editorial photograph...")
@@ -368,13 +370,13 @@ def generate_photo(prompt,width,height,destination,scene=None):
             )
             return enhance_photo(path)
         except Exception as exc:
-            print(f"Pixabay photo search unavailable: {type(exc).__name__}: {str(exc)[:240]}")
+            print(f"Pixabay photo search unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
     import re
     query = stock_query
     try:
         path = _search_commons(query,width,height,destination)
     except Exception as exc:
-        print(f"Wikimedia Commons unavailable: {type(exc).__name__}: {str(exc)[:240]}")
+        print(f"Wikimedia Commons unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
         print("Using original Nūr editorial illustration fallback; this is not a photograph.")
         path = _generate_local_illustration(prompt,width,height,destination)
     return enhance_photo(path)
@@ -541,7 +543,7 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
             print(f"Editorial plan generated successfully with {provider.title()}.")
             return plan
         except Exception as error:
-            print(f"{provider.title()} failed: {type(error).__name__}: {str(error)[:600]}")
+            print(f"{provider.title()} failed: {type(error).__name__}: {sanitize_diagnostic_text(error, 300)}")
 
     if providers:
         print("All AI providers failed. Using the built-in editorial fallback.")
@@ -970,7 +972,7 @@ async def run_pipeline():
                         },
                     )
                 except Exception as exc:
-                    print(f"Stock video unavailable for scene {index + 1}: {type(exc).__name__}: {str(exc)[:220]}")
+                    print(f"Stock video unavailable for scene {index + 1}: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
 
             photo = None
             frame = None
@@ -1136,4 +1138,8 @@ if __name__ == "__main__":
             save_run_manifest(manifest_path, manifest)
         except Exception as manifest_error:
             print(f"Could not save production failure manifest: {type(manifest_error).__name__}")
-        raise
+        # Do not let Python's final traceback print a raw requests/FFmpeg
+        # exception (which can contain authenticated URLs or provider payloads).
+        raise RuntimeError(
+            f"Production run failed: {sanitize_diagnostic_text(exc, 500)}"
+        ) from None
