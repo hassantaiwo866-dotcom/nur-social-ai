@@ -326,9 +326,10 @@ def _generate_local_illustration(prompt, width, height, destination):
 
 
 def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True,allow_cloudflare=True,reference_images=None,character_story=False):
-    """Use composed visual prompts, then existing licensed fallbacks."""
+    """Generate imagery; strict Studio jobs never downgrade to local or stock art."""
     destination = Path(destination)
     scene = scene if isinstance(scene, dict) else {}
+    strict_ai = os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes")
     generation_prompt = compose_generation_prompt(
         prompt,
         camera_direction=scene.get("camera_direction", ""),
@@ -342,7 +343,10 @@ def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True,a
     stock_query = build_stock_search_query(
         prompt, narration=scene.get("voiceover", "")
     )
-    if (allow_cloudflare and os.getenv("ENABLE_CLOUDFLARE_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes")
+    cloudflare_enabled = os.getenv("ENABLE_CLOUDFLARE_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes")
+    if strict_ai and (not allow_cloudflare or not cloudflare_enabled or (character_story and not reference_images)):
+        raise RuntimeError("Strict AI media mode requires an enabled Cloudflare image provider and character reference.")
+    if (allow_cloudflare and cloudflare_enabled
             and (not character_story or reference_images)):
         try:
             print("Generating an original character scene with reference conditioning (Cloudflare Workers AI)...")
@@ -363,8 +367,12 @@ def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True,a
             return enhance_photo(path)
         except Exception as exc:
             print(f"Cloudflare image generation unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
+            if strict_ai:
+                raise RuntimeError("Strict AI media mode stopped because Cloudflare image generation failed.") from None
             if character_story and reference_images:
                 raise RuntimeError("Reference-conditioned scene generation failed; refusing mixed visual continuity.") from None
+    if strict_ai:
+        raise RuntimeError("Strict AI media mode refuses local illustration, stock imagery and provider downgrade.")
     if (not character_story
             and os.getenv("NUR_FREE_ONLY", "true").strip().lower() in ("0", "false", "no")
             and os.getenv("ENABLE_GEMINI_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes")):
@@ -514,6 +522,18 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
             "caption_video": "You do not need to solve everything at once. Pause, understand what you need, and take one constructive step.\n\n#SelfControl #Recovery #PersonalGrowth #Nūr",
         }
 
+    studio_plan_path = os.environ.get("NUR_STUDIO_PLAN_PATH", "").strip()
+    if studio_plan_path:
+        try:
+            studio_plan = json.loads(Path(studio_plan_path).read_text(encoding="utf-8"))
+            validated = validate_plan(studio_plan)
+            print("Using the validated AI Creative Director storyboard supplied by Nūr Studio.")
+            return validated
+        except Exception as error:
+            raise RuntimeError(
+                f"Studio storyboard validation failed: {sanitize_diagnostic_text(error, 300)}"
+            ) from None
+
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
     providers = []
@@ -573,6 +593,8 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         except Exception as error:
             print(f"{provider.title()} failed: {type(error).__name__}: {sanitize_diagnostic_text(error, 300)}")
 
+    if os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes"):
+        raise RuntimeError("Strict AI media mode: all configured editorial AI providers failed; no local fallback is permitted.")
     if providers:
         print("All AI providers failed. Using the built-in editorial fallback.")
     else:
@@ -968,7 +990,10 @@ async def run_pipeline():
         save_run_manifest(manifest_path, run_manifest)
         print("2. Preparing recurring character reference...")
         character_reference = None
+        strict_ai = os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes")
         cloudflare_enabled = os.getenv("ENABLE_CLOUDFLARE_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes")
+        if strict_ai and not cloudflare_enabled:
+            raise RuntimeError("Strict AI media mode requires ENABLE_CLOUDFLARE_IMAGE_GENERATION=true.")
         if cloudflare_enabled:
             try:
                 raw_reference = temp / "character_reference_raw.png"
@@ -990,38 +1015,28 @@ async def run_pipeline():
                     "reference_dimensions":"under_512x512", "review_required":True,
                 })
             except Exception as exc:
+                if strict_ai:
+                    raise RuntimeError("Strict AI media mode could not create the character reference; stopping without fallback.") from None
                 print(f"Character reference generation unavailable; using original illustrated fallback: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
                 character_reference = None
         else:
             run_manifest["story_mode"]["reference_status"] = "local_consistent_illustration_fallback"
         save_run_manifest(manifest_path, run_manifest)
-        print("3. Preparing original character-led poster artwork...")
+        print("3. Preparing the original character-led poster from the first AI scene...")
 
-        graphic_photo = generate_photo(
-            plan["graphic"]["photo_prompt"],
-            872,
-            440,
-            temp / "graphic_photo.jpg",
-            allow_stock=False,
-            allow_cloudflare=False,
-            character_story=True,
-        )
+        graphic_photo = None
+        if not strict_ai:
+            graphic_photo = generate_photo(
+                plan["graphic"]["photo_prompt"],
+                872,
+                440,
+                temp / "graphic_photo.jpg",
+                allow_stock=False,
+                allow_cloudflare=False,
+                character_story=True,
+            )
 
         update_stage(run_manifest, "image_generation", "completed")
-        save_run_manifest(manifest_path, run_manifest)
-        update_stage(run_manifest, "graphic_render", "started")
-        save_run_manifest(manifest_path, run_manifest)
-        print("3. Building editorial graphic...")
-
-        image_path = OUTPUT / "nur_post.png"
-
-        build_editorial_graphic(
-            plan,
-            image_path,
-            graphic_photo,
-        )
-
-        update_stage(run_manifest, "graphic_render", "completed")
         save_run_manifest(manifest_path, run_manifest)
         update_stage(run_manifest, "scene_rendering", "started")
         save_run_manifest(manifest_path, run_manifest)
@@ -1043,6 +1058,7 @@ async def run_pipeline():
             plan["video"]["scenes"], temp / "story_scenes", WIDTH, HEIGHT,
             reference_image=character_reference,
             conditioned_generator=_conditioned_scene if character_reference else None,
+            allow_fallback=not strict_ai,
         )
         if scene_set["source"] == "local_illustration":
             # Discard partial AI-scene provenance if even one conditioned scene failed.
@@ -1062,6 +1078,17 @@ async def run_pipeline():
                 run_manifest["story_mode"]["reference_status"] = "local_consistent_illustration_fallback"
         run_manifest["story_mode"]["scene_visual_source"] = scene_set["source"]
         run_manifest["story_mode"]["scene_fallback_reason"] = scene_set["fallback_reason"]
+        save_run_manifest(manifest_path, run_manifest)
+
+        if strict_ai:
+            # Reuse the first generated scene for the poster: no sixth image request.
+            graphic_photo = scene_set["images"][0]
+        update_stage(run_manifest, "graphic_render", "started")
+        save_run_manifest(manifest_path, run_manifest)
+        print("5. Building editorial graphic...")
+        image_path = OUTPUT / "nur_post.png"
+        build_editorial_graphic(plan, image_path, graphic_photo)
+        update_stage(run_manifest, "graphic_render", "completed")
         save_run_manifest(manifest_path, run_manifest)
 
         segments = []
