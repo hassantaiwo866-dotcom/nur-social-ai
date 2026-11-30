@@ -11,7 +11,7 @@ After this change is merged into the repository's default branch:
 1. Open the repository's **Actions** tab.
 2. Select **Nūr production preview**.
 3. Select **Run workflow**.
-4. Keep the source branch as `main`.
+4. Keep the source branch as `development`.
 5. Tick the confirmation checkbox and start the run.
 6. Open the completed run and download the `nur-production-preview-...` artifact.
 
@@ -36,8 +36,8 @@ Do not add API keys to this workflow unless a separate, explicit cost review and
 
 The workflow compiles the checked-out source and runs the unit-test suite before generation. It then runs `python nur_generator.py` once and uploads the `output/` directory as a seven-day Actions artifact, even if generation fails partway through.
 
-A green workflow run and passing automated QA do not establish that the media is ready to publish. Download and inspect the poster, full video, captions, source/licence metadata and run manifest on a phone. Check factual accuracy, image rights, visual quality, audio pronunciation and Nūr's non-shaming philosophy. Public publishing remains a separate, human-approved action.
+A green workflow run and passing automated QA do not establish that the media is ready to publish. Download and inspect the poster, full video, captions, source/licence metadata and run manifest on a phone. Check factual accuracy, image rights, visual quality, audio pronunciation and Nūr's non-shaming philosophy. Public publishing redevelopments a separate, human-approved action.
 
 ## Source branch
 
-The initial workflow is restricted to `main`, the branch containing the current Day 9/10 output-validation work. It does not silently switch to another branch. The normal `Nūr Social AI checks` workflow remains the push/pull-request CI workflow; this preview workflow is not a replacement for CI.
+The initial workflow is restricted to `development`, the branch containing the current Day 9/10 output-validation work. It does not silently switch to another branch. The normal `Nūr Social AI checks` workflow redevelopments the push/pull-request CI workflow; this preview workflow is not a replacement for CI.
