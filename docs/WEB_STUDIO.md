@@ -42,18 +42,18 @@ For a deployed Studio, set `NUR_APP_ACCESS_USER` and a random `NUR_APP_ACCESS_PA
 
 ## Connected private production
 - The dedicated `.github/workflows/studio-production.yml` workflow is the default-branch dispatch entry point. It checks out the `development` media engine and accepts either a reviewed storyboard or a campaign brief.
-- The Studio production API dispatches, polls and downloads the private artifact through GitHub's Actions API using the repository-scoped `NUR_GITHUB_TOKEN`.
+- The Studio now exposes a dedicated private-production panel: it submits a campaign brief and audience to `POST /api/production`, polls `GET /api/production?requestId=…`, links to the GitHub run, and downloads the private ZIP through `/api/production/artifact`. The browser never receives the GitHub token or provider credentials.
 - The workflow uses existing GitHub Actions Secrets for Gemini, Groq and Cloudflare. Provider keys are not sent to the browser or copied into local `.env.local`.
 - `studio_story_adapter.py` validates and converts the Studio schema to the Python renderer schema.
 - `NUR_STRICT_AI_MEDIA=true` requires Cloudflare AI character-reference and all four scene images. It fails rather than silently substituting local illustration or stock imagery.
 - The first AI scene image is reused for the campaign poster so the job stays within the five-image Cloudflare per-run cap.
 - FFmpeg assembles AI-generated still scenes with motion, voiceover, overlays and transitions. Agnes AI video motion remains disabled pending separate current-price and access verification; this is not yet an all-scenes AI-video model workflow.
 - A private review artifact is retained for seven days. It is not a published post.
-- The workflow-enablement change is tracked separately in PR #39; merge that small bridge PR before dispatching from the Studio. The main Studio PR #38 remains draft and unmerged.
+- The workflow-dispatch entry point is present on the default branch. The Studio production controls are being added in a follow-up change to the still-unmerged Studio work; do not treat the integration as release-ready until CI and a real provider-backed review run pass.
 
 ## Not yet integrated
 - Instant storyboard, copy and image endpoints still need local provider credentials; GitHub-Secrets-backed instant generation is follow-up work.
-- The Studio downloads a private ZIP review package. Inline MP4 preview, scene-by-scene asset inspection, project history and persistent asset storage remain outstanding.
+- The Studio can download a private ZIP review package after a successful run. Inline MP4 preview, scene-by-scene asset inspection, project history and persistent asset storage remain outstanding.
 - No persistent project library, user accounts, database, multi-tenant permissions or cloud asset storage.
 - No public social publishing or scheduling.
 - The process-local rate limiter must be replaced by a shared store before horizontal scaling.
