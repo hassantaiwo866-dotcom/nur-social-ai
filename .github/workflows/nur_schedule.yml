@@ -1,7 +1,7 @@
 
 name: Nūr Media Production
 
-run-name: ${{ inputs.studio_request_id != '' && format('Nūr Studio production {0}', inputs.studio_request_id) || 'Nūr Media Production' }}
+run-name: ${{ inputs.studio_request_id && format('Nūr Studio production {0}', inputs.studio_request_id) || 'Nūr Media Production' }}
 
 on:
   schedule:
