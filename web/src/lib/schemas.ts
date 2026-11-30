@@ -30,3 +30,35 @@ export function cleanText(value: string, maxLength: number): string {
     .trim()
     .slice(0, maxLength);
 }
+
+export const directorRequestSchema = z.object({
+  brief: z.string().trim().min(8).max(1800),
+  audience: z.string().trim().max(300).default("Adults interested in focus, self-control and intentional growth"),
+  duration: z.enum(["30", "45", "60"]).default("30")
+}).strict();
+
+const sceneSchema = z.object({
+  scene_number: z.number().int().min(1).max(4),
+  beat: z.enum(["HOOK / OPEN LOOP", "DEVELOPMENT", "RE-HOOK", "PAYOFF"]),
+  duration_seconds: z.number().int().min(4).max(20),
+  narration: z.string().min(8).max(500),
+  on_screen_text: z.string().min(2).max(100),
+  visual_description: z.string().min(20).max(1200),
+  image_prompt: z.string().min(30).max(1800),
+  camera_direction: z.string().min(8).max(500),
+  movement: z.string().min(8).max(500),
+  lighting: z.string().min(8).max(400),
+  sound_design: z.string().min(4).max(400),
+  transition: z.string().min(3).max(160),
+  continuity_notes: z.string().min(8).max(500)
+}).strict();
+
+export const directorResponseSchema = z.object({
+  title: z.string().min(3).max(100),
+  creative_concept: z.string().min(20).max(600),
+  audience_insight: z.string().min(15).max(400),
+  visual_language: z.string().min(20).max(700),
+  character_bible: z.string().min(20).max(800),
+  story_arc: z.string().min(20).max(500),
+  scenes: z.array(sceneSchema).length(4)
+}).strict();

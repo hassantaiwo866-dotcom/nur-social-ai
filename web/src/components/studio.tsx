@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Check, Copy, Download, Image as ImageIcon, Layers3, LoaderCircle, MessageSquareText, Sparkles, WandSparkles } from "lucide-react";
+import CreativeDirector from "@/components/creative-director";
 
 type Platform = "Instagram" | "LinkedIn" | "X";
 type Post = { platform: Platform; hook: string; body: string; call_to_action: string; hashtags: string[] };
@@ -166,6 +167,8 @@ export default function Studio() {
             <p className="mt-3 text-center text-[10px] text-white/30">GPT Image · high quality · generated without embedded text</p>
           </section>
         </div>
+
+        <CreativeDirector />
 
         {posts.length > 0 && <section className="mt-10"><div className="mb-4 flex items-end justify-between"><div><div className="eyebrow mb-2">CAMPAIGN OUTPUT</div><h2 className="text-2xl font-semibold tracking-tight">Platform-ready copy</h2></div><span className="text-xs text-white/35">{posts.length} platform drafts</span></div><div className="grid gap-4 lg:grid-cols-3">{posts.map(post => <article key={post.platform} className="panel rounded-2xl p-5"><div className="mb-4 flex items-center justify-between"><span className="text-sm font-semibold">{post.platform}</span><button className="ghost-btn text-xs" onClick={() => copyText(`${post.hook}\n\n${post.body}\n\n${post.call_to_action}\n\n${post.hashtags.join(" ")}`, post.platform)}>{copied === post.platform ? <Check size={13} /> : <Copy size={13} />}{copied === post.platform ? "Copied" : "Copy post"}</button></div><h3 className="text-base font-semibold leading-6 text-emerald-100">{post.hook}</h3><p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-white/65">{post.body}</p><p className="mt-4 text-sm font-semibold text-white">{post.call_to_action}</p><div className="mt-4 flex flex-wrap gap-1.5">{post.hashtags.map(tag => <span key={tag} className="rounded-md bg-emerald-300/[.07] px-2 py-1 text-[10px] text-emerald-200/80">{tag}</span>)}</div></article>)}</div></section>}
 
