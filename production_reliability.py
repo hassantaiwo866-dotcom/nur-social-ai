@@ -1,8 +1,7 @@
 """Persistent production-run status ledger for Nūr Media Production.
 
-Diagnostic text is deliberately sanitised before it is written to artifacts.
-Provider exceptions and URLs can contain credentials, so manifests must never
-store raw exception strings.
+Diagnostic text is sanitised before it is written to artifacts because provider
+exceptions and request URLs can contain credentials.
 """
 from __future__ import annotations
 
@@ -15,7 +14,7 @@ from typing import Any
 
 _SECRET_PATTERNS = (
     (re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+)[^\s,'\"]+"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)(\b(?:api[_-]?key|access[_-]?token|token|secret|password)\b\s*[:=]\s*)(['\"]?)[^\s,'\"]{8,}"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)([A-Z0-9_]*(?:API[_-]?KEY|ACCESS[_-]?TOKEN|TOKEN|SECRET|PASSWORD)\s*[:=]\s*)(['\"]?)[^\s,'\"]{8,}"), r"\1[REDACTED]"),
     (re.compile(r"(?i)(/bot)\d{6,}:[A-Za-z0-9_-]+"), r"\1[REDACTED]"),
     (re.compile(r"(?i)([?&](?:key|token|api_key|access_token|secret)=)[^&\s]+"), r"\1[REDACTED]"),
 )
