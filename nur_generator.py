@@ -22,7 +22,8 @@ from visual_providers import generate_gemini_image, search_pixabay_photo, search
 from cloudflare_visuals import generate_klein_image as generate_cloudflare_image
 from visual_prompting import compose_generation_prompt, build_stock_search_query
 from visual_continuity import scene_sequence_direction
-from story_mode import apply_original_story_policy
+from story_mode import apply_original_story_policy, CHARACTER_ID, CHARACTER_DESCRIPTION
+from character_story_art import render_character_scene, make_reference_thumbnail, reference_fingerprint
 from storytelling import build_audience_connection_direction
 from editorial_quality import evaluate_editorial_plan
 from human_review import build_human_review_checklist
@@ -324,7 +325,7 @@ def _generate_local_illustration(prompt, width, height, destination):
     return Path(destination)
 
 
-def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True):
+def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True,allow_cloudflare=True,reference_images=None,character_story=True):
     """Use composed visual prompts, then existing licensed fallbacks."""
     destination = Path(destination)
     scene = scene if isinstance(scene, dict) else {}
@@ -338,22 +339,29 @@ def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True):
     stock_query = build_stock_search_query(
         prompt, narration=scene.get("voiceover", "")
     )
-    if os.getenv("ENABLE_CLOUDFLARE_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes"):
+    if (allow_cloudflare and os.getenv("ENABLE_CLOUDFLARE_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes")
+            and (not character_story or reference_images)):
         try:
-            print("Generating an original image with Cloudflare Workers AI (free-plan guarded)...")
-            path = generate_cloudflare_image(generation_prompt, destination, width=max(512, width), height=max(512, height))
+            print("Generating an original character scene with reference conditioning (Cloudflare Workers AI)...")
+            path = generate_cloudflare_image(
+                generation_prompt, destination, width=max(512, width), height=max(512, height),
+                reference_images=reference_images or [],
+            )
             ASSET_ATTRIBUTIONS.append({
                 "provider": "Cloudflare Workers AI",
                 "model": "@cf/black-forest-labs/flux-2-klein-4b",
                 "asset_id": path.name, "creator": "AI-generated", "source_page": None,
                 "license": "FLUX.2 Klein 4B; review applicable model licence",
                 "license_url": "https://developers.cloudflare.com/workers-ai/models/flux-2-klein-4b/",
-                "media_type": "ai_generated_image", "review_required": True,
+                "media_type": "ai_generated_image", "character_id": CHARACTER_ID if character_story else None,
+                "reference_conditioned": bool(reference_images), "scene_index": scene.get("scene_index"),
+                "review_required": True,
             })
             return enhance_photo(path)
         except Exception as exc:
             print(f"Cloudflare image generation unavailable; using existing fallbacks: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
-    if (os.getenv("NUR_FREE_ONLY", "true").strip().lower() in ("0", "false", "no")
+    if (not character_story
+            and os.getenv("NUR_FREE_ONLY", "true").strip().lower() in ("0", "false", "no")
             and os.getenv("ENABLE_GEMINI_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes")):
         try:
             print("Generating an original scene image with Gemini (paid mode explicitly enabled)...")
@@ -381,10 +389,18 @@ def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True):
         except Exception as exc:
             print(f"Wikimedia Commons unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
             print("Using original Nūr editorial illustration fallback; this is not a photograph.")
-            path = _generate_local_illustration(prompt,width,height,destination)
+            path = (_generate_local_illustration(prompt,width,height,destination) if not character_story else
+                    render_character_scene(prompt,width,height,destination,scene_index=int(scene.get("scene_index",0))))
     else:
-        print("Stock sources disabled for original character-story mode; using original generation or local artwork.")
-        path = _generate_local_illustration(prompt,width,height,destination)
+        print("Stock sources disabled for original character-story mode; using original recurring-character artwork.")
+        path = render_character_scene(prompt,width,height,destination,scene_index=int(scene.get("scene_index",0)))
+        ASSET_ATTRIBUTIONS.append({
+            "provider":"Nūr Social AI local character illustrator",
+            "asset_id":reference_fingerprint(path)[:16], "creator":"Generated locally by Nūr Social AI",
+            "source_page":None, "license":"Original generated artwork", "license_url":None,
+            "media_type":"original_character_illustration", "character_id":CHARACTER_ID,
+            "scene_index":scene.get("scene_index"), "reference_conditioned":False,
+        })
     return enhance_photo(path)
 
 
@@ -919,6 +935,15 @@ async def run_pipeline():
             print(f"- {warning}")
     ASSET_ATTRIBUTIONS.clear()
     _USED_ASSET_IDS.clear()
+    run_manifest["story_mode"] = {
+        "mode": "original_character_story",
+        "visual_source_policy": "original_only",
+        "character_id": CHARACTER_ID,
+        "character_description": CHARACTER_DESCRIPTION,
+        "reference_status": "pending",
+        "stock_assets_permitted": False,
+    }
+    save_run_manifest(manifest_path, run_manifest)
 
     with tempfile.TemporaryDirectory(
         prefix="nur_media_"
@@ -928,7 +953,36 @@ async def run_pipeline():
 
         update_stage(run_manifest, "image_generation", "started")
         save_run_manifest(manifest_path, run_manifest)
-        print("2. Generating editorial photograph...")
+        print("2. Preparing recurring character reference...")
+        character_reference = None
+        cloudflare_enabled = os.getenv("ENABLE_CLOUDFLARE_IMAGE_GENERATION", "").strip().lower() in ("1", "true", "yes")
+        if cloudflare_enabled:
+            try:
+                raw_reference = temp / "character_reference_raw.png"
+                generate_cloudflare_image(
+                    "Create one clean, front-facing character identity reference portrait. "
+                    + CHARACTER_DESCRIPTION
+                    + " Neutral warm studio background, head and upper torso visible, natural expression, no text, no collage.",
+                    raw_reference, width=512, height=512,
+                )
+                character_reference = make_reference_thumbnail(raw_reference, temp / "character_reference.jpg")
+                run_manifest["story_mode"]["reference_status"] = "cloudflare_klein_reference_ready"
+                run_manifest["story_mode"]["reference_sha256"] = reference_fingerprint(character_reference)
+                ASSET_ATTRIBUTIONS.append({
+                    "provider":"Cloudflare Workers AI", "model":"@cf/black-forest-labs/flux-2-klein-4b",
+                    "asset_id":reference_fingerprint(character_reference)[:16], "creator":"AI-generated character reference",
+                    "source_page":None, "license":"FLUX.2 Klein 4B; review applicable model licence",
+                    "license_url":"https://developers.cloudflare.com/workers-ai/models/flux-2-klein-4b/",
+                    "media_type":"character_reference", "character_id":CHARACTER_ID,
+                    "reference_dimensions":"under_512x512", "review_required":True,
+                })
+            except Exception as exc:
+                print(f"Character reference generation unavailable; using original illustrated fallback: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
+                character_reference = None
+        else:
+            run_manifest["story_mode"]["reference_status"] = "local_consistent_illustration_fallback"
+        save_run_manifest(manifest_path, run_manifest)
+        print("3. Preparing original character-led poster artwork...")
 
         graphic_photo = generate_photo(
             plan["graphic"]["photo_prompt"],
@@ -936,6 +990,8 @@ async def run_pipeline():
             440,
             temp / "graphic_photo.jpg",
             allow_stock=False,
+            allow_cloudflare=False,
+            character_story=True,
         )
 
         update_stage(run_manifest, "image_generation", "completed")
@@ -992,6 +1048,7 @@ async def run_pipeline():
                 scene_with_continuity["sequence_direction"] = scene_sequence_direction(
                     index, len(plan["video"]["scenes"])
                 )
+                scene_with_continuity["scene_index"] = index
                 photo = generate_photo(
                     scene["image_prompt"],
                     WIDTH,
@@ -999,6 +1056,9 @@ async def run_pipeline():
                     temp / f"scene_{index}.jpg",
                     scene=scene_with_continuity,
                     allow_stock=False,
+                    allow_cloudflare=bool(character_reference),
+                    reference_images=[character_reference] if character_reference else None,
+                    character_story=True,
                 )
                 frame = build_scene_frame(
                     photo,
