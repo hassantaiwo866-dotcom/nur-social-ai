@@ -52,4 +52,4 @@ The [manual production preview guide](docs/PRODUCTION_PREVIEW_WORKFLOW.md) expla
 
 ## Nūr Studio web workspace
 
-The Next.js application in [web/](web/) provides an AI copy and campaign-image workspace. See [web studio setup and capability boundaries](docs/WEB_STUDIO.md). It is an additional interface, not a replacement for the Python story/video engine. Configure OpenAI credentials only in the deployment environment; never commit API keys. The web CI workflow type-checks and builds the application without making live provider calls.
+The Next.js application in [web/](web/) provides an AI copy and campaign-image workspace. See [web studio setup and capability boundaries](docs/WEB_STUDIO.md). It is an additional interface, not a replacement for the Python story/video engine. Configure Gemini/Groq text-provider credentials and the explicitly gated Cloudflare Workers Free image credentials in the server environment; never commit API keys. The Studio no longer depends on OpenAI. The web CI workflow type-checks and builds the application without making live provider calls.
