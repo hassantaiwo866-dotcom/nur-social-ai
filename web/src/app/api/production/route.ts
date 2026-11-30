@@ -37,12 +37,22 @@ export async function POST(request: NextRequest) {
   const limit = rateLimit(request, "production-dispatch", 3, 60 * 60 * 1000);
   if (!limit.allowed) return NextResponse.json({ error: "Production request limit reached. Try again later." }, { status: 429 });
   try {
-    const body = await request.json() as { blueprint?: unknown };
-    const parsed = directorResponseSchema.safeParse(body.blueprint);
-    if (!parsed.success) return NextResponse.json({ error: "The storyboard is invalid. Regenerate or review it before production." }, { status: 400 });
-    const serialized = JSON.stringify(parsed.data);
-    if (Buffer.byteLength(serialized, "utf8") > 48_000) {
-      return NextResponse.json({ error: "The storyboard is too large to submit for production." }, { status: 413 });
+    const body = await request.json() as { blueprint?: unknown; brief?: unknown; audience?: unknown };
+    let serialized = "";
+    let campaignBrief = "";
+    if (body.blueprint !== undefined) {
+      const parsed = directorResponseSchema.safeParse(body.blueprint);
+      if (!parsed.success) return NextResponse.json({ error: "The storyboard is invalid. Regenerate or review it before production." }, { status: 400 });
+      serialized = JSON.stringify(parsed.data);
+    } else {
+      if (typeof body.brief !== "string" || body.brief.trim().length < 8 || body.brief.length > 1800) {
+        return NextResponse.json({ error: "Provide a campaign brief of 8–1,800 characters." }, { status: 400 });
+      }
+      const audience = typeof body.audience === "string" ? body.audience.trim().slice(0, 300) : "";
+      campaignBrief = `Audience: ${audience || "Adults interested in focus, self-control and intentional growth"}. Campaign brief: ${body.brief.trim()}`;
+    }
+    if (Buffer.byteLength(serialized || campaignBrief, "utf8") > 48_000) {
+      return NextResponse.json({ error: "The production brief is too large to submit." }, { status: 413 });
     }
     const requestId = randomUUID();
     const response = await fetch(
@@ -54,7 +64,7 @@ export async function POST(request: NextRequest) {
         signal: AbortSignal.timeout(20_000),
         body: JSON.stringify({
           ref: "development",
-          inputs: { request_id: requestId, storyboard_json: serialized }
+          inputs: { request_id: requestId, storyboard_json: serialized, campaign_brief: campaignBrief }
         })
       }
     );
