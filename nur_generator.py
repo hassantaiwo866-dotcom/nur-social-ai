@@ -203,7 +203,7 @@ def discover_groq_model(api_key, preferred=None):
 def provider_error(response):
     try: detail=response.json()
     except ValueError: detail=response.text
-    return f"HTTP {response.status_code}: {str(detail)[:500]}"
+    return sanitize_diagnostic_text(f"HTTP {response.status_code}: {str(detail)[:500]}", 500)
 
 
 ASSET_ATTRIBUTIONS=[]
