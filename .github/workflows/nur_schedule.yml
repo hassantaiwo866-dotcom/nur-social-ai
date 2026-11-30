@@ -100,13 +100,15 @@ jobs:
 
   studio-production:
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.studio_campaign_brief != '' || inputs.studio_storyboard_json != '') }}
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Check out development production source
+      - name: Check out the exact dispatched source revision
         uses: actions/checkout@v4
         with:
-          ref: development
+          ref: ${{ github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
