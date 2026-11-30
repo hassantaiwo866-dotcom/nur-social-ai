@@ -142,7 +142,8 @@ def reference_fingerprint(path: str | Path) -> str:
 
 
 def generate_consistent_scene_set(scenes, directory, width, height, *,
-                                 reference_image=None, conditioned_generator=None):
+                                 reference_image=None, conditioned_generator=None,
+                                 allow_fallback=True):
     """Generate all four scenes with one source strategy, never a mixed fallback.
 
     If any reference-conditioned scene fails, partial outputs are discarded and
@@ -169,9 +170,13 @@ def generate_consistent_scene_set(scenes, directory, width, height, *,
             for index in range(len(scenes)):
                 (root / f"scene_{index}.jpg").unlink(missing_ok=True)
             fallback_reason = type(exc).__name__
+            if not allow_fallback:
+                raise RuntimeError("Reference-conditioned scene generation failed; strict AI mode forbids local fallback.") from None
     else:
         fallback_reason = None
 
+    if not allow_fallback:
+        raise RuntimeError("Strict AI mode requires a generated character reference and conditioned AI scene provider.")
     local = []
     for index, scene in enumerate(scenes):
         prompt = str(scene.get("image_prompt", ""))
