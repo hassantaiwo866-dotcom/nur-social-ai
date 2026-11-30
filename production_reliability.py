@@ -13,7 +13,7 @@ from typing import Any
 
 
 _SECRET_PATTERNS = (
-    (re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+)[^\s,'\"]+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+)[^\s,'\"]+"), r"\1[REDACTED]"),\n    (re.compile(r"(?i)(x-api-key\s*[:=]\s*)[^\s,'\"]+"), r"\1[REDACTED]"),
     (re.compile(r"(?i)([A-Z0-9_]*(?:API[_-]?KEY|ACCESS[_-]?TOKEN|TOKEN|SECRET|PASSWORD)\s*[:=]\s*)(['\"]?)[^\s,'\"]{8,}"), r"\1[REDACTED]"),
     (re.compile(r"(?i)(/bot)\d{6,}:[A-Za-z0-9_-]+"), r"\1[REDACTED]"),
     (re.compile(r"(?i)([?&](?:key|token|api_key|access_token|secret)=)[^&\s]+"), r"\1[REDACTED]"),
