@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Check, Copy, Download, Image as ImageIcon, Layers3, LoaderCircle, MessageSquareText, Sparkles, WandSparkles } from "lucide-react";
 import CreativeDirector from "@/components/creative-director";
 
@@ -29,6 +29,11 @@ export default function Studio() {
   const [headline, setHeadline] = useState("Build the person you want to become.");
   const [subline, setSubline] = useState("Small choices. Meaningful change.");
   const [error, setError] = useState("");
+  const [productionBrief, setProductionBrief] = useState("");
+  const [productionRequestId, setProductionRequestId] = useState("");
+  const [productionStatus, setProductionStatus] = useState<{ status: string; conclusion?: string | null; url?: string; error?: string } | null>(null);
+  const [productionBusy, setProductionBusy] = useState(false);
+  const [downloadBusy, setDownloadBusy] = useState(false);
   const [copied, setCopied] = useState("");
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -68,6 +73,68 @@ export default function Studio() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Image generation failed.");
     } finally { setImageBusy(false); }
+  }
+
+  useEffect(() => {
+    if (!productionRequestId || !productionStatus || ["completed", "cancelled", "failure", "timed_out", "action_required"].includes(productionStatus.status)) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/production?requestId=${encodeURIComponent(productionRequestId)}`, { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not check production status.");
+        if (!cancelled) setProductionStatus(data);
+      } catch (err) {
+        if (!cancelled) setProductionStatus(current => current ? { ...current, error: err instanceof Error ? err.message : "Status check failed." } : current);
+      }
+      if (!cancelled) timer = window.setTimeout(poll, 20_000);
+    };
+    timer = window.setTimeout(poll, 2500);
+    return () => { cancelled = true; if (timer !== undefined) window.clearTimeout(timer); };
+  }, [productionRequestId, productionStatus?.status]);
+
+  async function startPrivateProduction() {
+    setError("");
+    setProductionBusy(true);
+    setProductionStatus(null);
+    setProductionRequestId("");
+    try {
+      const response = await fetch("/api/production", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brief: productionBrief, audience })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not start private production.");
+      setProductionRequestId(data.requestId);
+      setProductionStatus({ status: data.status || "queued" });
+    } catch (err) {
+      setProductionStatus({ status: "failed", error: err instanceof Error ? err.message : "Production dispatch failed." });
+    } finally { setProductionBusy(false); }
+  }
+
+  async function downloadProductionArtifact() {
+    if (!productionRequestId) return;
+    setDownloadBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/production/artifact?requestId=${encodeURIComponent(productionRequestId)}`, { cache: "no-store" });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "Could not download the private review package.");
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `nur-studio-review-${productionRequestId}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Artifact download failed.");
+    } finally { setDownloadBusy(false); }
   }
 
   async function copyText(value: string, id: string) {
@@ -169,6 +236,42 @@ export default function Studio() {
         </div>
 
         <CreativeDirector />
+
+        <section className="panel mt-10 rounded-2xl p-5 sm:p-7" aria-labelledby="private-production-heading">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+            <div>
+              <div className="eyebrow mb-2">CONNECTED AI · PRIVATE REVIEW</div>
+              <h2 id="private-production-heading" className="text-xl font-semibold">Private production run</h2>
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-white/45">Send a campaign brief to the connected GitHub Actions engine. Gemini/Groq and Cloudflare credentials stay in repository secrets. Nothing is published automatically.</p>
+            </div>
+            <span className="shrink-0 rounded-full border border-emerald-300/20 bg-emerald-300/[.06] px-3 py-2 text-[10px] tracking-wide text-emerald-200">PRIVATE · 7-DAY ARTIFACT</span>
+          </div>
+          <label htmlFor="production-brief" className="mb-2 mt-6 block text-xs font-medium text-white/70">Production campaign brief</label>
+          <textarea id="production-brief" className="field min-h-32 resize-y text-sm leading-6" maxLength={1800} value={productionBrief} onChange={event => setProductionBrief(event.target.value)} placeholder="Describe the campaign message, creative direction, key scenes, mood, brand requirements and call to action. Be specific; the connected AI engine will turn this into a production plan." />
+          <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-[11px] leading-5 text-white/35">Audience is taken from the campaign audience field above. One run may use up to five AI-generated images.</p>
+            <button className="primary-btn shrink-0" disabled={productionBusy || productionBrief.trim().length < 8 || (productionStatus !== null && !["completed", "failure", "cancelled", "timed_out", "action_required", "failed"].includes(productionStatus.status))} onClick={startPrivateProduction}>
+              {productionBusy ? <LoaderCircle size={16} className="animate-spin" /> : <Sparkles size={16} />}
+              {productionBusy ? "Submitting private run..." : "Start private production"}
+            </button>
+          </div>
+          {productionStatus && <div className="mt-6 rounded-xl border border-white/[.08] bg-black/20 p-4" aria-live="polite">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-medium text-white">Production status</div>
+                <div className="mt-1 text-xs capitalize text-emerald-200">{productionStatus.status.replaceAll("_", " ")}{productionStatus.conclusion ? ` · ${productionStatus.conclusion}` : ""}</div>
+              </div>
+              {productionStatus.url && <a className="text-xs text-emerald-200 underline underline-offset-4" href={productionStatus.url} target="_blank" rel="noreferrer">Open GitHub run <ArrowUpRight size={12} className="inline" /></a>}
+            </div>
+            {productionStatus.error && <p className="mt-3 text-xs text-red-200">{productionStatus.error}</p>}
+            {productionStatus.status === "completed" && productionStatus.conclusion === "success" && <div className="mt-4">
+              <p className="mb-3 text-xs leading-5 text-white/55">The workflow completed. Download the private ZIP and inspect the MP4, poster and production manifest before approving anything for publication.</p>
+              <button className="primary-btn" disabled={downloadBusy} onClick={downloadProductionArtifact}>{downloadBusy ? <LoaderCircle size={15} className="animate-spin" /> : <Download size={15} />}{downloadBusy ? "Preparing download..." : "Download private review package"}</button>
+            </div>}
+            {productionStatus.status === "completed" && productionStatus.conclusion && productionStatus.conclusion !== "success" && <p className="mt-3 text-xs leading-5 text-red-200">The production run did not succeed. Open the GitHub run for its step-level logs. No review package will be offered as a successful output.</p>}
+          </div>}
+        </section>
+
 
         {posts.length > 0 && <section className="mt-10"><div className="mb-4 flex items-end justify-between"><div><div className="eyebrow mb-2">CAMPAIGN OUTPUT</div><h2 className="text-2xl font-semibold tracking-tight">Platform-ready copy</h2></div><span className="text-xs text-white/35">{posts.length} platform drafts</span></div><div className="grid gap-4 lg:grid-cols-3">{posts.map(post => <article key={post.platform} className="panel rounded-2xl p-5"><div className="mb-4 flex items-center justify-between"><span className="text-sm font-semibold">{post.platform}</span><button className="ghost-btn text-xs" onClick={() => copyText(`${post.hook}\n\n${post.body}\n\n${post.call_to_action}\n\n${post.hashtags.join(" ")}`, post.platform)}>{copied === post.platform ? <Check size={13} /> : <Copy size={13} />}{copied === post.platform ? "Copied" : "Copy post"}</button></div><h3 className="text-base font-semibold leading-6 text-emerald-100">{post.hook}</h3><p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-white/65">{post.body}</p><p className="mt-4 text-sm font-semibold text-white">{post.call_to_action}</p><div className="mt-4 flex flex-wrap gap-1.5">{post.hashtags.map(tag => <span key={tag} className="rounded-md bg-emerald-300/[.07] px-2 py-1 text-[10px] text-emerald-200/80">{tag}</span>)}</div></article>)}</div></section>}
 
