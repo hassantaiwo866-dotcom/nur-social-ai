@@ -1,8 +1,12 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from production_reliability import new_run_manifest, update_stage, record_failure, save_run_manifest
+from production_reliability import (
+    new_run_manifest, update_stage, record_failure, save_run_manifest,
+    sanitize_diagnostic_text,
+)
 
 
 class ProductionReliabilityTests(unittest.TestCase):
@@ -28,6 +32,31 @@ class ProductionReliabilityTests(unittest.TestCase):
             save_run_manifest(path, manifest)
             self.assertTrue(path.exists())
             self.assertFalse(path.with_suffix(".json.tmp").exists())
+            self.assertEqual(json.loads(path.read_text())["run_id"], "test-run")
+
+    def test_failure_manifest_redacts_common_credentials(self):
+        manifest = new_run_manifest("test-run")
+        error = RuntimeError(
+            "Authorization: Bearer abcdefghijklmnop "
+            "GEMINI_API_KEY=AIzaSyDummydummydummy "
+            "https://api.telegram.org/bot123456:AASecretToken/sendMessage?token=secretvalue"
+        )
+        record_failure(manifest, error)
+        serialized = json.dumps(manifest)
+        for secret in ("abcdefghijklmnop", "AIzaSyDummydummydummy",
+                       "123456:AASecretToken", "secretvalue"):
+            self.assertNotIn(secret, serialized)
+        self.assertIn("[REDACTED]", serialized)
+
+    def test_stage_details_are_sanitised_and_bounded(self):
+        manifest = new_run_manifest("test-run")
+        update_stage(manifest, "provider", "failed", "api_key=verysecretvalue " + "x" * 800)
+        details = manifest["stages"][0]["details"]
+        self.assertNotIn("verysecretvalue", details)
+        self.assertLessEqual(len(details), 500)
+
+    def test_sanitizer_bounds_text(self):
+        self.assertEqual(len(sanitize_diagnostic_text("x" * 100, 12)), 12)
 
 
 if __name__ == "__main__":
