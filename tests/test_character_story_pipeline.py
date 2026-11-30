@@ -57,6 +57,19 @@ class CharacterStoryPipelineTests(unittest.TestCase):
             self.assertEqual(klein.call_args.kwargs["width"], 540)
             self.assertEqual(klein.call_args.kwargs["height"], 960)
 
+    def test_strict_ai_mode_fails_instead_of_using_local_art(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "NUR_STRICT_AI_MEDIA": "true",
+            "ENABLE_CLOUDFLARE_IMAGE_GENERATION": "false",
+        }):
+            with self.assertRaisesRegex(RuntimeError, "Strict AI media mode"):
+                generator.generate_photo(
+                    "A cinematic scene with a recurring character.",
+                    540, 960, Path(folder) / "scene.jpg",
+                    allow_stock=False, allow_cloudflare=False,
+                    character_story=True,
+                )
+
     def test_poster_does_not_spend_provider_image_request(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "ENABLE_CLOUDFLARE_IMAGE_GENERATION": "true",
