@@ -68,10 +68,11 @@ export async function POST(request: NextRequest) {
         })
       }
     );
-    if (response.status !== 204) {
+    if (response.status !== 204 && response.status !== 200) {
       return NextResponse.json({ error: "GitHub rejected the private production request. Check the repository Actions permission and workflow availability." }, { status: 502 });
     }
-    return NextResponse.json({ requestId, status: "queued", message: "Private production workflow queued. Nothing will be published." }, { status: 202 });
+    const dispatchData = response.status === 200 ? await response.json() as { workflow_run_id?: number } : {};
+    return NextResponse.json({ requestId, runId: dispatchData.workflow_run_id, status: "queued", message: "Private production workflow queued. Nothing will be published." }, { status: 202 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     return NextResponse.json({ error: message || "Could not start private production." }, { status: 503 });
@@ -79,6 +80,8 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
+  const statusLimit = rateLimit(request, "production-status", 240, 60 * 60 * 1000);
+  if (!statusLimit.allowed) return NextResponse.json({ error: "Too many status checks. Try again shortly." }, { status: 429 });
   const requestId = request.nextUrl.searchParams.get("requestId") ?? "";
   if (!/^[0-9a-f-]{36}$/i.test(requestId)) {
     return NextResponse.json({ error: "A valid production request ID is required." }, { status: 400 });
