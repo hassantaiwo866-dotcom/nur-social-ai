@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { imageRequestSchema, cleanText } from "@/lib/schemas";
 import { getOpenAI } from "@/lib/openai";
+import { rateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -12,6 +13,8 @@ const SIZE_BY_FORMAT = {
 } as const;
 
 export async function POST(request: Request) {
+  const limit = rateLimit(request, "image", 5, 10 * 60 * 1000);
+  if (!limit.allowed) return NextResponse.json({ error: "Image generation limit reached. Try again later." }, { status: 429, headers: { "Retry-After": String(limit.retryAfter) } });
   try {
     const parsed = imageRequestSchema.safeParse(await request.json());
     if (!parsed.success) return NextResponse.json({ error: "Provide a visual brief and select a supported format." }, { status: 400 });

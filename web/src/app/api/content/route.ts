@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { contentRequestSchema, contentResponseSchema, cleanText } from "@/lib/schemas";
 import { getOpenAI } from "@/lib/openai";
+import { rateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -13,6 +14,8 @@ Never use shame, guilt, humiliation, fear-based urgency, fabricated statistics, 
 Write platform-native content, not one generic caption copied three times. Strong opening hook, useful substance, specific CTA, restrained relevant hashtags. Avoid clichés and engagement bait.`;
 
 export async function POST(request: Request) {
+  const limit = rateLimit(request, "copy", 20, 10 * 60 * 1000);
+  if (!limit.allowed) return NextResponse.json({ error: "Too many copy requests. Try again shortly." }, { status: 429, headers: { "Retry-After": String(limit.retryAfter) } });
   try {
     const raw = await request.json();
     const parsed = contentRequestSchema.safeParse(raw);

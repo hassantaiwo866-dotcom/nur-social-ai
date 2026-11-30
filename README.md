@@ -49,3 +49,7 @@ Nūr Media's graphic palette is centralized in `brand_tokens.py`: primary emeral
 ## Production preview
 
 The [manual production preview guide](docs/PRODUCTION_PREVIEW_WORKFLOW.md) explains how to run one private review package through GitHub Actions after the workflow change is merged into the default branch. The preview does not publish content.
+
+## Nūr Studio web workspace
+
+The Next.js application in [web/](web/) provides an AI copy and campaign-image workspace. See [web studio setup and capability boundaries](docs/WEB_STUDIO.md). It is an additional interface, not a replacement for the Python story/video engine. Configure OpenAI credentials only in the deployment environment; never commit API keys. The web CI workflow type-checks and builds the application without making live provider calls.
