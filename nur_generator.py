@@ -451,6 +451,14 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
 {build_audience_connection_direction()}
 """
 
+    campaign_brief = os.environ.get("NUR_STUDIO_BRIEF", "").strip()
+    if campaign_brief:
+        user_prompt += (
+            "\\nSTUDIO CAMPAIGN BRIEF (follow this direction while preserving Nūr's safety and brand rules):\\n"
+            + sanitize_diagnostic_text(campaign_brief, 1800)
+            + "\\nUse the brief to shape the story, audience insight, scene actions, cinematography, lighting, sound and practical payoff.\\n"
+        )
+
     def validate_plan(plan):
         plan = complete_missing_captions(plan)
         if not isinstance(plan, dict):
@@ -956,6 +964,7 @@ async def run_pipeline():
     print("1. Creating editorial plan...")
 
     plan = generate_editorial_plan(brand, history)
+    save_json(OUTPUT / "studio_storyboard.json", plan)
     editorial_quality = evaluate_editorial_plan(plan)
     update_stage(run_manifest, "editorial_plan", "completed", "Editorial plan created and scored")
     save_run_manifest(manifest_path, run_manifest)
