@@ -68,8 +68,15 @@ The GitHub Actions web CI installs dependencies, runs TypeScript checking and pe
 
 ## Provider resilience follow-up — 2026-12-01
 
-- Gemini editorial generation retries transient HTTP 429/500/502/503/504 responses up to three attempts with bounded exponential delays before moving to the next configured provider.
-- Groq model discovery no longer accepts the configured ALLaM/7B/8B small-model class for multi-field editorial JSON. It prefers suitable general-purpose models and fails with a clear diagnostic if none are available.
+- Gemini editorial generation retries transient HTTP 429/500/502/503/504 responses and request timeouts/connection failures, with a maximum of three total attempts before provider failover.
+- Groq model discovery preserves the exact model ID returned by the provider, including required organisation prefixes such as `openai/`. It excludes the configured ALLaM/7B/8B small-model class for multi-field editorial JSON, prefers suitable general-purpose models, and fails clearly if none are available.
 - Editorial validation derives the non-creative `topic_slug` from the video title or graphic headline when a provider omits it. All substantive editorial fields and the four-scene story schema remain validated; this is not a local content fallback.
 - Strict AI media mode remains enabled. Provider unavailability or invalid substantive content still stops production.
 - Mocked unit tests cover model selection and deterministic slug derivation. These tests do not certify live provider availability or generated quality.
+
+
+## Provider identifier and transport retry correction — 2026-12-01
+
+- Groq model discovery now retains the full API model ID. Do not strip the organisation prefix from IDs such as `openai/gpt-oss-120b`; Groq requires the exact identifier in chat-completion requests.
+- Gemini retries transient HTTP responses and transport exceptions (timeouts and connection errors) within a strict three-attempt limit before moving to Groq.
+- These changes improve provider failover only. They do not guarantee either provider is available, and strict AI media mode still stops if all configured providers fail.

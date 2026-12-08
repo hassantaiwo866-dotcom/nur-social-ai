@@ -45,3 +45,11 @@ Deterministic tests cover stage updates, failure recording, and atomic file repl
 - Exclude undersized or specialised Groq models from editorial JSON generation; fail clearly when the account exposes no suitable general-purpose model.
 - Derive the mechanical topic slug from existing validated creative text when omitted. Do not synthesize missing scenes, captions or other substantive editorial content to conceal provider failures.
 - Strict AI media mode continues to fail closed when providers cannot produce a valid plan or required AI imagery.
+
+
+## Provider identifier and transport retry correction — 2026-12-01
+
+- Preserve the complete Groq model ID returned by the models endpoint, including its organisation prefix. Stripping the prefix can turn a valid discovered model into a `model_not_found` request.
+- Retry Gemini transient HTTP failures and transport-level timeouts/connection errors, bounded to three total attempts before failover.
+- Regression tests mock the provider responses and verify exact model-ID preservation, timeout retry, and the retry ceiling. They do not make live provider calls.
+- Strict AI mode remains fail-closed when no provider returns a valid editorial plan.

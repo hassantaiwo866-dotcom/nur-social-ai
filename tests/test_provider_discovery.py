@@ -49,6 +49,46 @@ class ProviderDiscoveryTests(unittest.TestCase):
         self.assertEqual(generator.discover_groq_model("key","retired"),"llama-3.3-70b-versatile")
 
 
+    def test_groq_preserves_prefixed_provider_model_id(self):
+        r=Mock(); r.raise_for_status.return_value=None
+        r.json.return_value={"data":[
+            {"id":"openai/gpt-oss-120b","active":True}]}
+        with patch("nur_generator.requests.get",return_value=r):
+            self.assertEqual(
+                generator.discover_groq_model("key"),
+                "openai/gpt-oss-120b",
+            )
+
+    def test_gemini_retries_transport_timeout_and_transient_status(self):
+        transient = Mock(status_code=503)
+        success = Mock(status_code=200)
+        with patch(
+            "nur_generator.requests.post",
+            side_effect=[generator.requests.Timeout("read timed out"), transient, success],
+        ) as post, patch("nur_generator.time.sleep"):
+            result = generator.post_gemini_with_retries(
+                "https://example.invalid/generate",
+                headers={},
+                json={},
+                timeout=(45, 60),
+            )
+        self.assertIs(result, success)
+        self.assertEqual(post.call_count, 3)
+
+    def test_gemini_stops_after_bounded_transport_retries(self):
+        with patch(
+            "nur_generator.requests.post",
+            side_effect=generator.requests.Timeout("read timed out"),
+        ) as post, patch("nur_generator.time.sleep"):
+            with self.assertRaisesRegex(RuntimeError, "failed after 3 attempts"):
+                generator.post_gemini_with_retries(
+                    "https://example.invalid/generate",
+                    headers={},
+                    json={},
+                    timeout=(45, 60),
+                )
+        self.assertEqual(post.call_count, 3)
+
     def test_groq_rejects_small_configured_editorial_model(self):
         r=Mock(); r.raise_for_status.return_value=None
         r.json.return_value={"data":[
