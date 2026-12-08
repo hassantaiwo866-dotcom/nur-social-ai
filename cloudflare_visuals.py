@@ -1,9 +1,10 @@
 """Free-plan guarded Cloudflare Workers AI image generation for Nūr.
 
-Only FLUX.1 Schnell is enabled. The caller must explicitly confirm a Workers
+FLUX.2 Klein 4B is the selected cinematic image path; FLUX.1 Schnell remains
+available as a legacy adapter. The caller must explicitly confirm a Workers
 Free account (not Workers Paid), and a local per-process cap prevents runaway
-requests. Cloudflare Free rejects inference after its shared daily 10,000-Neuron
-allowance is exhausted. This module never retries through a paid provider.
+requests. Cloudflare Free rejects inference after its shared daily allowance is
+exhausted. This module never retries through a paid provider.
 """
 from __future__ import annotations
 import base64

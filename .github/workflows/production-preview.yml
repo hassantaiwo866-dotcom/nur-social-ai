@@ -13,7 +13,7 @@ on:
         required: true
         type: choice
         options:
-          - main
+          - development
 
 permissions:
   contents: read
@@ -59,7 +59,7 @@ jobs:
       - name: Generate one private review package
         env:
           # Deliberately provide no API credentials. The run uses the local
-          # editorial fallback, Commons/local artwork, Edge TTS and FFmpeg.
+          # local editorial fallback, original recurring-character illustrations, Edge TTS and FFmpeg.
           NUR_FREE_ONLY: "true"
           GEMINI_API_KEY: ""
           GROQ_API_KEY: ""

@@ -45,8 +45,68 @@ class ProviderDiscoveryTests(unittest.TestCase):
         r=Mock(); r.raise_for_status.return_value=None
         r.json.return_value={"data":[{"id":"llama-3.3-70b-versatile"},{"id":"llama-3.1-8b-instant"}]}
         get.return_value=r
-        self.assertEqual(generator.discover_groq_model("key","llama-3.1-8b-instant"),"llama-3.1-8b-instant")
+        self.assertEqual(generator.discover_groq_model("key","llama-3.1-8b-instant"),"llama-3.3-70b-versatile")
         self.assertEqual(generator.discover_groq_model("key","retired"),"llama-3.3-70b-versatile")
+
+
+    def test_groq_preserves_prefixed_provider_model_id(self):
+        r=Mock(); r.raise_for_status.return_value=None
+        r.json.return_value={"data":[
+            {"id":"openai/gpt-oss-120b","active":True}]}
+        with patch("nur_generator.requests.get",return_value=r):
+            self.assertEqual(
+                generator.discover_groq_model("key"),
+                "openai/gpt-oss-120b",
+            )
+
+    def test_gemini_retries_transport_timeout_and_transient_status(self):
+        transient = Mock(status_code=503)
+        success = Mock(status_code=200)
+        with patch(
+            "nur_generator.requests.post",
+            side_effect=[generator.requests.Timeout("read timed out"), transient, success],
+        ) as post, patch("nur_generator.time.sleep"):
+            result = generator.post_gemini_with_retries(
+                "https://example.invalid/generate",
+                headers={},
+                json={},
+                timeout=(45, 60),
+            )
+        self.assertIs(result, success)
+        self.assertEqual(post.call_count, 3)
+
+    def test_gemini_stops_after_bounded_transport_retries(self):
+        with patch(
+            "nur_generator.requests.post",
+            side_effect=generator.requests.Timeout("read timed out"),
+        ) as post, patch("nur_generator.time.sleep"):
+            with self.assertRaisesRegex(RuntimeError, "failed after 3 attempts"):
+                generator.post_gemini_with_retries(
+                    "https://example.invalid/generate",
+                    headers={},
+                    json={},
+                    timeout=(45, 60),
+                )
+        self.assertEqual(post.call_count, 3)
+
+    def test_groq_rejects_small_configured_editorial_model(self):
+        r=Mock(); r.raise_for_status.return_value=None
+        r.json.return_value={"data":[
+            {"id":"ALLaM-2-7b","active":True},
+            {"id":"llama-3.3-70b-versatile","active":True}]}
+        with patch("nur_generator.requests.get",return_value=r):
+            self.assertEqual(generator.discover_groq_model("key","ALLaM-2-7b"),"llama-3.3-70b-versatile")
+
+    def test_groq_fails_clearly_when_only_small_models_are_available(self):
+        r=Mock(); r.raise_for_status.return_value=None
+        r.json.return_value={"data":[{"id":"ALLaM-2-7b","active":True}]}
+        with patch("nur_generator.requests.get",return_value=r):
+            with self.assertRaisesRegex(RuntimeError,"no suitable editorial model"):
+                generator.discover_groq_model("key")
+
+    def test_missing_topic_slug_is_derived_from_story_title(self):
+        plan={"video":{"title":"Take Back Your Attention"},"graphic":{}}
+        self.assertEqual(generator.derive_editorial_topic_slug(plan),"take-back-your-attention")
 
     def test_commons_accepts_cc0_by_and_public_domain(self):
         self.assertTrue(generator._commons_license_allowed("CC0","https://creativecommons.org/publicdomain/zero/1.0/"))

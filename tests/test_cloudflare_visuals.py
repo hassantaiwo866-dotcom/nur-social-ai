@@ -102,6 +102,22 @@ class CloudflareVisualTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Workers Free"):
                 visuals.generate_klein_image("scene", "unused.png")
 
+    def test_klein_accepts_and_sends_a_valid_small_character_reference(self):
+        with tempfile.TemporaryDirectory() as folder, self._env():
+            reference = Path(folder) / "reference.jpg"
+            Image.new("RGB", (384, 384), "#0B5D3B").save(reference)
+            session = Mock()
+            session.post.return_value = self._image_response()
+            visuals.generate_klein_image(
+                "same recurring character in a new scene",
+                Path(folder) / "scene.png",
+                reference_images=[reference],
+                session=session,
+            )
+            files = session.post.call_args.kwargs["files"]
+            self.assertEqual(files[1][0], "input_image_0")
+            self.assertEqual(files[1][1][0], "reference.jpg")
+
     def test_klein_reference_images_must_be_under_512_pixels(self):
         with tempfile.TemporaryDirectory() as folder, self._env():
             reference = Path(folder) / "reference.png"
