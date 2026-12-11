@@ -57,6 +57,21 @@ class MediaRulebookTests(unittest.TestCase):
     def test_empty_feature_allowlist_is_explicit(self):
         self.assertEqual(VERIFIED_FEATURES, ())
 
+    def test_allowlisted_feature_does_not_authorise_other_sentence(self):
+        with self.assertRaisesRegex(ValueError, "unverified_product_claim"):
+            validate_content(
+                {"caption_video": "Nūr Focus Mode helps you plan. Nūr protects every website."},
+                verified_features=("Focus Mode",),
+            )
+
+    def test_visual_prompt_rejects_explicit_or_triggering_content(self):
+        with self.assertRaisesRegex(ValueError, "explicit_or_triggering_visual_prompt"):
+            validate_content({"video": {"scenes": [{"image_prompt": "A nude person in a room"}]}})
+
+    def test_unrelated_addiction_education_word_is_not_banned_as_a_label(self):
+        flags = validate_content({"caption_video": "Understand how addiction affects attention."})
+        self.assertIn("human_review_required", flags)
+
 
 if __name__ == "__main__":
     unittest.main()
