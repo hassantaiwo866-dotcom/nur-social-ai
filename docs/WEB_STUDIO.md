@@ -84,7 +84,7 @@ The GitHub Actions web CI installs dependencies, runs TypeScript checking and pe
 - The verified-feature allowlist is empty by default. Do not add protection or other product claims until the relevant feature has been verified on a real device and explicitly approved.
 - Rulebook metadata is carried into generated/reviewed plans. Human approval remains required; AI disclosure is a review requirement because public publishing is not integrated.
 - The five-image Cloudflare Workers Free limit, character reference, four generated scene images, poster reuse and strict AI-media fail-closed behavior are unchanged.
-- The rulebook does not yet implement the proposed six independent scene images, timed word-level captions, second-model critique, 24/30 scored approval gate, automated visual defect detection or platform AI-label toggle. See `docs/MEDIA_RULEBOOK_V1.md`.
+- The rulebook integration now includes a different-provider editorial critique, a 24/30 human review gate with CLI verdict persistence, and proportional 3–7-word timed SRT captions burned into the MP4. These are not speech-recognition word timings; the review UI is not embedded in Studio; semantic visual defect detection remains human review; platform AI labelling is not connected. Six independent generated shots remain outside the current five-image ceiling. See `docs/MEDIA_RULEBOOK_V1.md`.
 
 ## Provider identifier and transport retry correction — 2026-12-01
 
