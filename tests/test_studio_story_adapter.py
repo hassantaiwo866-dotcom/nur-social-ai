@@ -72,6 +72,12 @@ class StudioStoryAdapterTests(unittest.TestCase):
         self.assertEqual(plan["rulebook"]["version"], "1.0")
         self.assertTrue(plan["rulebook"]["human_review_required"])
 
+    def test_records_author_provider_for_independent_critique(self):
+        from unittest.mock import patch
+        with patch.dict("os.environ", {"NUR_STUDIO_AUTHOR_PROVIDER": "groq"}):
+            plan = build_python_plan(sample())
+        self.assertEqual(plan["rulebook"]["author_provider"], "groq")
+
 
 if __name__ == "__main__":
     unittest.main()
