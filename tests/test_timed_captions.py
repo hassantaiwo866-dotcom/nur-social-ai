@@ -31,3 +31,13 @@ class TimedCaptionTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+    def test_combined_timeline_offsets_scenes_and_end_card(self):
+        from timed_captions import build_combined_srt
+        result=build_combined_srt([
+            ("One two three four five six.",3.0,3.6),
+            ("Seven eight nine ten eleven twelve.",3.0,3.6),
+        ])
+        self.assertIn("00:00:03,250 -->",result)
+        self.assertIn("Seven eight nine",result)
+
+
