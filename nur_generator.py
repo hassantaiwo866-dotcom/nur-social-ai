@@ -35,7 +35,9 @@ from scene_video_provider import generate_agnes_scene_clip
 from brand_tokens import PALETTE_HEX, WORDMARK, TAGLINE
 from media_rulebook import (choose_pillar, choose_post_type, validate_content, build_rulebook_metadata)
 from timed_captions import write_srt, build_combined_srt
-from media_quality import burn_subtitle_track\nfrom editorial_critique import parse_critique
+from media_quality import burn_subtitle_track
+from human_review import build_human_review_checklist
+from visual_checks import inspect_generated_scenes\nfrom editorial_critique import parse_critique
 
 
 ROOT = Path(__file__).resolve().parent
@@ -1016,6 +1018,13 @@ def run_qa(image_path, video_path, plan):
         if term in lowered:
             failures.append(f"Potentially shaming language found: {term}")
 
+    scene_assets = plan.get("_generated_scene_paths", [])
+    visual_report = inspect_generated_scenes(scene_assets) if scene_assets else {
+        "status": "not_run", "reason": "Generated scene paths were not supplied to QA.",
+        "manual_review_required": True,
+    }
+    if visual_report.get("status") == "failed":
+        failures.append("Generated scene image technical checks failed: " + ", ".join(visual_report.get("failures", [])))
     if failures:
         raise RuntimeError("Quality checks failed:\n- " + "\n- ".join(failures))
 
@@ -1026,8 +1035,11 @@ def run_qa(image_path, video_path, plan):
             "Generated text brand spelling",
             "Four distinct scene visual prompts",
             "Basic non-shaming language check",
+            "Generated scene image integrity and framing checks",
         ],
         "media_metadata": output_validation["metadata"],
+        "visual_quality": visual_report,
+        "ai_media_disclosure": {"required_if_realistic": True, "status": "pending_human_confirmation"},
         "manual_review_required": True,
         "manual_review_note": (
             "Automated checks cannot reliably detect watermarks, poor composition "
@@ -1064,6 +1076,11 @@ async def run_pipeline():
     plan = generate_editorial_plan(brand, history)
     save_json(OUTPUT / "studio_storyboard.json", plan)
     editorial_quality = evaluate_editorial_plan(plan)
+    if editorial_quality["score"] < 80:
+        raise RuntimeError("Editorial quality gate failed: minimum 80/100 required before image generation.")
+    critique = plan.get("editorial_critique", {})
+    if critique.get("status") == "unavailable" and os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes"):
+        raise RuntimeError("Strict AI media mode requires a successful independent editorial critique.")
     update_stage(run_manifest, "editorial_plan", "completed", "Editorial plan created and scored")
     save_run_manifest(manifest_path, run_manifest)
     quality_score = editorial_quality["score"]
@@ -1183,6 +1200,7 @@ async def run_pipeline():
                 run_manifest["story_mode"]["reference_status"] = "generated_but_scene_conditioning_failed"
             else:
                 run_manifest["story_mode"]["reference_status"] = "local_consistent_illustration_fallback"
+        plan["_generated_scene_paths"] = [str(path) for path in scene_set["images"]]
         run_manifest["story_mode"]["scene_visual_source"] = scene_set["source"]
         run_manifest["story_mode"]["scene_fallback_reason"] = scene_set["fallback_reason"]
         save_run_manifest(manifest_path, run_manifest)
@@ -1362,6 +1380,9 @@ async def run_pipeline():
                 "assets": ASSET_ATTRIBUTIONS,
                 "editorial_quality": editorial_quality,
                 "human_review": build_human_review_checklist(),
+                "editorial_critique": plan.get("editorial_critique", {"status": "unavailable"}),
+                "rulebook": plan.get("rulebook", {}),
+                "ai_media_disclosure": qa.get("ai_media_disclosure", {}),
                 "qa": qa,
             },
         )
