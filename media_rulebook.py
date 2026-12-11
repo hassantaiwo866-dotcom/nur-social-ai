@@ -46,7 +46,7 @@ BANNED_PATTERNS = (
     (r"\bunlock (?:your|the) potential\b", "banned_phrase"),
     (r"\btransform your life\b", "banned_phrase"),
     (r"\bhustle\b", "banned_phrase"),
-    (r"\baddict(?:ed|ion)?\b", "stigmatising_label"),
+    (r"\b(?:an? )?addict\b", "stigmatising_label"),
     (r"\bfailure\b", "shaming_language"),
     (r"\byou are broken\b", "shaming_language"),
     (r"\bweak(?:ness)?\b", "shaming_language"),
@@ -117,8 +117,9 @@ def validate_content(plan: dict[str, Any], verified_features: tuple[str, ...] = 
     if any(marker in lowered for marker in RELIGIOUS_MARKERS):
         violations.append("religious_content_requires_checked_source_and_human_approval")
 
-    # A named Nūr capability plus an operational promise is a product claim.
-    if re.search(r"\bn[uū]r\b", lowered):
+    # Product capability claims can refer to Nūr, our app, or the app itself.
+    product_context = re.search(r"\bn[uū]r\b|\b(?:our|the) app\b", lowered) is not None
+    if product_context:
         for action in PRODUCT_ACTIONS:
             if re.search(rf"\b{action}\b", lowered):
                 # Only explicit allowlisted feature names may be described.
