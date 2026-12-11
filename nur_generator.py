@@ -13,6 +13,7 @@ import time
 import urllib.parse
 import wave
 from pathlib import Path
+from typing import Any
 
 import edge_tts
 import requests
@@ -33,11 +34,10 @@ from production_reliability import (
 from scene_video_provider import generate_agnes_scene_clip
 from brand_tokens import PALETTE_HEX, WORDMARK, TAGLINE
 from media_rulebook import (choose_pillar, choose_post_type, validate_content, build_rulebook_metadata)
-from timed_captions import write_srt, build_combined_srt
+from timed_captions import build_combined_srt
 from media_quality import burn_subtitle_track
 from human_review import build_human_review_checklist
 from visual_checks import inspect_generated_scenes
-from editorial_critique import parse_critique
 
 
 ROOT = Path(__file__).resolve().parent
@@ -588,6 +588,7 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         for key in ("topic_slug", "pillar_label", "caption_image", "caption_video"):
             if not isinstance(plan[key], str) or not plan[key].strip():
                 raise ValueError(f"{key} must be non-empty text.")
+        plan["pillar_label"] = selected_pillar["label"]
         plan["caption_image"] = enforce_wordmark(plan["caption_image"])
         plan["caption_video"] = enforce_wordmark(plan["caption_video"])
         plan["graphic"]["headline"] = enforce_wordmark(plan["graphic"]["headline"])
@@ -597,8 +598,6 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         validate_content(plan)
         plan["rulebook"] = build_rulebook_metadata(selected_pillar, post_type)
         return plan
-
-    active_provider = {"name": None}
 
     def fallback_plan():
         return {
@@ -647,7 +646,6 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
 
     for provider in providers:
         try:
-            active_provider["name"] = provider
             print(f"Generating editorial plan with {provider.title()}...")
             if provider == "gemini":
                 preferred = os.environ.get("GEMINI_MODEL", "").strip() or None
