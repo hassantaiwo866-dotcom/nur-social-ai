@@ -75,6 +75,17 @@ The GitHub Actions web CI installs dependencies, runs TypeScript checking and pe
 - Mocked unit tests cover model selection and deterministic slug derivation. These tests do not certify live provider availability or generated quality.
 
 
+## Media Rulebook v1 — 2026-12-11
+
+- Added `media_rulebook.py` as the central deterministic editorial-policy module.
+- Weighted editorial pillar selection follows the rulebook's starting shares: Recognition 30%, Practical tools 30%, Starting again 20%, Purpose and growth 10%, Building Nūr 10%.
+- The current production renderer selects only short video. Other registered post formats are specifications, not end-to-end supported outputs.
+- Generated plans and reviewed Studio storyboards pass the rulebook hard gates before media production: selected shaming, manipulative urgency, medical/guarantee language, religious-content source/approval gate, and verified-feature allowlist.
+- The verified-feature allowlist is empty by default. Do not add protection or other product claims until the relevant feature has been verified on a real device and explicitly approved.
+- Rulebook metadata is carried into generated/reviewed plans. Human approval remains required; AI disclosure is a review requirement because public publishing is not integrated.
+- The five-image Cloudflare Workers Free limit, character reference, four generated scene images, poster reuse and strict AI-media fail-closed behavior are unchanged.
+- The rulebook does not yet implement the proposed six independent scene images, timed word-level captions, second-model critique, 24/30 scored approval gate, automated visual defect detection or platform AI-label toggle. See `docs/MEDIA_RULEBOOK_V1.md`.
+
 ## Provider identifier and transport retry correction — 2026-12-01
 
 - Groq model discovery now retains the full API model ID. Do not strip the organisation prefix from IDs such as `openai/gpt-oss-120b`; Groq requires the exact identifier in chat-completion requests.
