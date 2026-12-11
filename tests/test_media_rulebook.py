@@ -68,6 +68,31 @@ class MediaRulebookTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "explicit_or_triggering_visual_prompt"):
             validate_content({"video": {"scenes": [{"image_prompt": "A nude person in a room"}]}})
 
+
+    def test_supportive_failure_and_weakness_discussion_is_allowed(self):
+        examples = (
+            "Failure can be part of learning; it does not define your worth.",
+            "You may feel weak today, but asking for support is a constructive step.",
+            "A moment of weakness does not erase the progress you have made.",
+        )
+        for copy in examples:
+            with self.subTest(copy=copy):
+                self.assertIn("human_review_required", validate_content({"caption_video": copy}))
+
+    def test_directly_shaming_weakness_language_is_blocked(self):
+        for copy in ("You are weak.", "Weak people never change.", "No excuses."):
+            with self.subTest(copy=copy):
+                with self.assertRaisesRegex(ValueError, "shaming_language"):
+                    validate_content({"caption_video": copy})
+
+    def test_rulebook_diagnostic_identifies_field_without_echoing_copy(self):
+        copy = "You are weak and should feel ashamed."
+        with self.assertRaises(ValueError) as raised:
+            validate_content({"video": {"scenes": [{"voiceover": copy}]}})
+        message = str(raised.exception)
+        self.assertIn("video.scenes[0].voiceover", message)
+        self.assertNotIn(copy, message)
+
     def test_unrelated_addiction_education_word_is_not_banned_as_a_label(self):
         flags = validate_content({"caption_video": "Understand how addiction affects attention."})
         self.assertIn("human_review_required", flags)
