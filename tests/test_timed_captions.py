@@ -1,7 +1,8 @@
 import tempfile
 import unittest
 from pathlib import Path
-from timed_captions import caption_chunks, build_srt, write_srt
+
+from timed_captions import caption_chunks, build_srt, write_srt, build_combined_srt
 
 
 class TimedCaptionTests(unittest.TestCase):
@@ -28,15 +29,7 @@ class TimedCaptionTests(unittest.TestCase):
             self.assertTrue(path.is_file())
             self.assertIn("small action",path.read_text(encoding="utf-8"))
 
-
-if __name__=="__main__":
-    unittest.main()
-
-
-if __name__=="__main__":
-    unittest.main()
     def test_combined_timeline_offsets_scenes_and_end_card(self):
-        from timed_captions import build_combined_srt
         result=build_combined_srt([
             ("One two three four five six.",3.0,3.6),
             ("Seven eight nine ten eleven twelve.",3.0,3.6),
@@ -45,3 +38,5 @@ if __name__=="__main__":
         self.assertIn("Seven eight nine",result)
 
 
+if __name__=="__main__":
+    unittest.main()
