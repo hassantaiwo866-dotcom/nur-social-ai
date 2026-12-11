@@ -26,7 +26,6 @@ from story_mode import apply_original_story_policy, CHARACTER_ID, CHARACTER_DESC
 from character_story_art import render_character_scene, make_reference_thumbnail, reference_fingerprint, generate_consistent_scene_set
 from storytelling import build_audience_connection_direction
 from editorial_quality import evaluate_editorial_plan
-from human_review import build_human_review_checklist
 from production_reliability import (
     new_run_manifest, update_stage, record_failure, save_run_manifest,
     sanitize_diagnostic_text,
@@ -37,7 +36,8 @@ from media_rulebook import (choose_pillar, choose_post_type, validate_content, b
 from timed_captions import write_srt, build_combined_srt
 from media_quality import burn_subtitle_track
 from human_review import build_human_review_checklist
-from visual_checks import inspect_generated_scenes\nfrom editorial_critique import parse_critique
+from visual_checks import inspect_generated_scenes
+from editorial_critique import parse_critique
 
 
 ROOT = Path(__file__).resolve().parent
