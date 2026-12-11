@@ -627,7 +627,10 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         try:
             studio_plan = json.loads(Path(studio_plan_path).read_text(encoding="utf-8"))
             validated = validate_plan(studio_plan)
-            author_provider = (validated.get("rulebook") or {}).get("author_provider")\n            if not author_provider and os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes"):\n                raise RuntimeError("Studio storyboard must include its author provider so the second-model critique can be independent.")\n            critique = run_second_model_critique(validated, author_provider=author_provider)
+            author_provider = (validated.get("rulebook") or {}).get("author_provider")
+            if not author_provider and os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes"):
+                raise RuntimeError("Studio storyboard must include its author provider so the second-model critique can be independent.")
+            critique = run_second_model_critique(validated, author_provider=author_provider)
             validated["editorial_critique"] = critique
             print("Using the validated AI Creative Director storyboard supplied by Nūr Studio.")
             return validated
