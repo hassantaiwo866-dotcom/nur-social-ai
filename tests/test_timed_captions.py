@@ -31,6 +31,10 @@ class TimedCaptionTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+if __name__=="__main__":
+    unittest.main()
     def test_combined_timeline_offsets_scenes_and_end_card(self):
         from timed_captions import build_combined_srt
         result=build_combined_srt([
