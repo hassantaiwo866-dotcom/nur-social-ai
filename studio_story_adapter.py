@@ -101,7 +101,7 @@ def build_python_plan(blueprint: dict[str, Any]) -> dict[str, Any]:
     }
     validate_content(result)
     result["rulebook"] = {
-        "version": RULEBOOK_VERSION,
+        "version": RULEBOOK_VERSION,\n        "author_provider": os.environ.get("NUR_STUDIO_AUTHOR_PROVIDER", "").strip().lower(),
         "pillar": "founder_directed",
         "pillar_label": "Founder-directed",
         "post_type": "short_video",
