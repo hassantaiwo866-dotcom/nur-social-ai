@@ -46,7 +46,7 @@ BANNED_PATTERNS = (
     (r"\bunlock (?:your|the) potential\b", "banned_phrase"),
     (r"\btransform your life\b", "banned_phrase"),
     (r"\bhustle\b", "banned_phrase"),
-    (r"\b(?:an? )?addict\b", "stigmatising_label"),
+    (r"\b(?:an? )?addict(?:ed)?\b", "stigmatising_label"),
     (r"\bfailure\b", "shaming_language"),
     (r"\byou are broken\b", "shaming_language"),
     (r"\bweak(?:ness)?\b", "shaming_language"),
