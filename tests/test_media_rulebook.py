@@ -72,6 +72,11 @@ class MediaRulebookTests(unittest.TestCase):
         flags = validate_content({"caption_video": "Understand how addiction affects attention."})
         self.assertIn("human_review_required", flags)
 
+    def test_addict_label_is_blocked_but_addiction_topic_is_allowed(self):
+        with self.assertRaisesRegex(ValueError, "stigmatising_label"):
+            validate_content({"caption_video": "You are an addict."})
+        self.assertIn("human_review_required", validate_content({"caption_video": "Addiction can affect attention."}))
+
 
 if __name__ == "__main__":
     unittest.main()
