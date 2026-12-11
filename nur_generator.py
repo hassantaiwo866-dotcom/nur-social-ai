@@ -33,7 +33,7 @@ from production_reliability import (
 )
 from scene_video_provider import generate_agnes_scene_clip
 from brand_tokens import PALETTE_HEX, WORDMARK, TAGLINE
-from media_rulebook import (choose_pillar, choose_post_type, validate_content, build_rulebook_metadata)
+from media_rulebook import (choose_pillar, choose_post_type, validate_content, build_rulebook_metadata)\nfrom editorial_critique import parse_critique
 
 
 ROOT = Path(__file__).resolve().parent
@@ -594,6 +594,8 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         plan["rulebook"] = build_rulebook_metadata(selected_pillar, post_type)
         return plan
 
+    active_provider = {"name": None}
+
     def fallback_plan():
         return {
             "topic_slug": f"small-steps-{random.randint(1000, 9999)}",
@@ -622,6 +624,8 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         try:
             studio_plan = json.loads(Path(studio_plan_path).read_text(encoding="utf-8"))
             validated = validate_plan(studio_plan)
+            critique = run_second_model_critique(validated, author_provider=None)
+            validated["editorial_critique"] = critique
             print("Using the validated AI Creative Director storyboard supplied by Nūr Studio.")
             return validated
         except Exception as error:
@@ -639,6 +643,7 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
 
     for provider in providers:
         try:
+            active_provider["name"] = provider
             print(f"Generating editorial plan with {provider.title()}...")
             if provider == "gemini":
                 preferred = os.environ.get("GEMINI_MODEL", "").strip() or None
@@ -684,6 +689,9 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
             if first < 0 or last <= first:
                 raise ValueError("Provider did not return a JSON object.")
             plan = validate_plan(json.loads(raw[first:last + 1]))
+            critique = run_second_model_critique(plan, author_provider=provider)
+            plan["editorial_critique"] = critique
+            print(f"Independent critique passed using {critique.get('provider', 'unavailable')}.")
             print(f"Editorial plan generated successfully with {provider.title()}.")
             return plan
         except Exception as error:
