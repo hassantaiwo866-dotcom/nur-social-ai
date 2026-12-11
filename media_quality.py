@@ -350,7 +350,7 @@ def burn_subtitle_track(video_path, subtitle_path, destination, runner=subproces
         raise ValueError("Video and subtitle files are required.")
     # FFmpeg's subtitles filter uses libass. Paths are escaped for filter syntax.
     escaped=str(subtitle_path.resolve()).replace("\\","/").replace(":","\\:").replace("'","\\'")
-    style="FontName=DejaVu Sans,FontSize=18,PrimaryColour=&H00F5F0E1,OutlineColour=&H80000000,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=300"
+    style="FontName=DejaVu Sans,FontSize=42,PrimaryColour=&H00F5F0E1,OutlineColour=&H80000000,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=300"
     result=runner([
         "ffmpeg","-y","-i",str(video_path),
         "-vf",f"subtitles='{escaped}':force_style='{style}'",
