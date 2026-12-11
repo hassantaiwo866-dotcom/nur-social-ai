@@ -40,7 +40,12 @@ export async function POST(request: NextRequest) {
     const body = await request.json() as { blueprint?: unknown; brief?: unknown; audience?: unknown; authorProvider?: unknown };
     let serialized = "";
     let campaignBrief = "";
+    let authorProvider = "";
     if (body.blueprint !== undefined) {
+      if (body.authorProvider !== "gemini" && body.authorProvider !== "groq") {
+        return NextResponse.json({ error: "The storyboard author provider is required for independent review." }, { status: 400 });
+      }
+      authorProvider = body.authorProvider;
       const parsed = directorResponseSchema.safeParse(body.blueprint);
       if (!parsed.success) return NextResponse.json({ error: "The storyboard is invalid. Regenerate or review it before production." }, { status: 400 });
       serialized = JSON.stringify(parsed.data);
