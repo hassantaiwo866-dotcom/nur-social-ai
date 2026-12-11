@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
   const limit = rateLimit(request, "production-dispatch", 3, 60 * 60 * 1000);
   if (!limit.allowed) return NextResponse.json({ error: "Production request limit reached. Try again later." }, { status: 429 });
   try {
-    const body = await request.json() as { blueprint?: unknown; brief?: unknown; audience?: unknown };
+    const body = await request.json() as { blueprint?: unknown; brief?: unknown; audience?: unknown; authorProvider?: unknown };
     let serialized = "";
     let campaignBrief = "";
     if (body.blueprint !== undefined) {
@@ -64,7 +64,7 @@ export async function POST(request: NextRequest) {
         signal: AbortSignal.timeout(20_000),
         body: JSON.stringify({
           ref: "development",
-          inputs: { studio_request_id: requestId, studio_storyboard_json: serialized, studio_campaign_brief: campaignBrief }
+          inputs: { studio_request_id: requestId, studio_storyboard_json: serialized, studio_campaign_brief: campaignBrief, studio_author_provider: authorProvider }
         })
       }
     );
