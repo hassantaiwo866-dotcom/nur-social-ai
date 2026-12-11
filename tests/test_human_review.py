@@ -62,6 +62,13 @@ class HumanReviewChecklistTests(unittest.TestCase):
         data=self.valid_submission(); data["ai_disclosure_confirmed"]=False
         self.assertEqual(validate_review_submission(data)["decision"],"needs_revision")
 
+    def test_explicit_rejection_requires_reason(self):
+        data=self.valid_submission(); data["decision"]="rejected"
+        with self.assertRaisesRegex(ValueError,"rejection reason"):
+            validate_review_submission(data)
+        data["rejection_reason"]="Fails the truth check."
+        self.assertEqual(validate_review_submission(data)["decision"],"rejected")
+
     def test_score_range_is_validated(self):
         with self.assertRaisesRegex(ValueError,"integer from 1 to 5"):
             evaluate_review_score({**{key:4 for key in SCORE_CRITERIA},"hook":6})
