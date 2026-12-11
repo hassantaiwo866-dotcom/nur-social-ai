@@ -17,6 +17,13 @@ on:
         description: "Campaign brief; Gemini/Groq will create the production plan"
         required: false
         type: string
+      studio_author_provider:
+        description: "Provider that authored the supplied storyboard"
+        required: false
+        type: choice
+        options:
+          - gemini
+          - groq
 
 permissions:
   contents: read
@@ -58,6 +65,7 @@ jobs:
           NUR_STUDIO_BLUEPRINT_JSON: ${{ inputs.studio_storyboard_json }}
           NUR_STUDIO_BRIEF: ${{ inputs.studio_campaign_brief }}
           NUR_STUDIO_PLAN_OUTPUT: output/studio_plan.json
+          NUR_STUDIO_AUTHOR_PROVIDER: ${{ inputs.studio_author_provider }}
         run: |
           set -euo pipefail
           if [ -n "$NUR_STUDIO_BLUEPRINT_JSON" ] && [ -n "$NUR_STUDIO_BRIEF" ]; then

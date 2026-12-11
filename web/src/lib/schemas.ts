@@ -27,7 +27,7 @@ export const imageRequestSchema = z.object({
 export const directorRequestSchema = z.object({
   brief: z.string().trim().min(8).max(1800),
   audience: z.string().trim().max(300).default("Adults interested in focus, self-control and intentional growth"),
-  duration: z.enum(["30", "45", "60"]).default("30")
+  duration: z.enum(["20", "25", "30"]).default("25")
 }).strict();
 
 const sceneSchema = z.object({

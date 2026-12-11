@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from story_mode import CHARACTER_DESCRIPTION
+from media_rulebook import validate_content, RULEBOOK_VERSION
 
 
 BEATS = ("HOOK / OPEN LOOP", "DEVELOPMENT", "RE-HOOK", "PAYOFF")
@@ -81,7 +82,7 @@ def build_python_plan(blueprint: dict[str, Any]) -> dict[str, Any]:
 
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:64] or "studio-campaign"
     captions = " ".join(scene["voiceover"] for scene in converted)
-    return {
+    result = {
         "topic_slug": slug,
         "pillar_label": "AI-DIRECTED NŪR CAMPAIGN",
         "graphic": {
@@ -98,6 +99,20 @@ def build_python_plan(blueprint: dict[str, Any]) -> dict[str, Any]:
             "scenes": converted,
         },
     }
+    validate_content(result)
+    result["rulebook"] = {
+        "version": RULEBOOK_VERSION,
+        "author_provider": os.environ.get("NUR_STUDIO_AUTHOR_PROVIDER", "").strip().lower(),
+        "pillar": "founder_directed",
+        "pillar_label": "Founder-directed",
+        "post_type": "short_video",
+        "audience_assumption": "adults_18_35",
+        "language_assumption": "en",
+        "platform_assumptions": ["instagram", "tiktok"],
+        "human_review_required": True,
+        "ai_media_disclosure_required_if_realistic": True,
+    }
+    return result
 
 
 def main() -> None:

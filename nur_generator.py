@@ -13,6 +13,7 @@ import time
 import urllib.parse
 import wave
 from pathlib import Path
+from typing import Any
 
 import edge_tts
 import requests
@@ -26,13 +27,17 @@ from story_mode import apply_original_story_policy, CHARACTER_ID, CHARACTER_DESC
 from character_story_art import render_character_scene, make_reference_thumbnail, reference_fingerprint, generate_consistent_scene_set
 from storytelling import build_audience_connection_direction
 from editorial_quality import evaluate_editorial_plan
-from human_review import build_human_review_checklist
 from production_reliability import (
     new_run_manifest, update_stage, record_failure, save_run_manifest,
     sanitize_diagnostic_text,
 )
 from scene_video_provider import generate_agnes_scene_clip
 from brand_tokens import PALETTE_HEX, WORDMARK, TAGLINE
+from media_rulebook import (choose_pillar, choose_post_type, validate_content, build_rulebook_metadata)
+from timed_captions import build_combined_srt
+from media_quality import burn_subtitle_track
+from human_review import build_human_review_checklist
+from visual_checks import inspect_generated_scenes
 
 
 ROOT = Path(__file__).resolve().parent
@@ -497,8 +502,10 @@ def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True,a
 
 def generate_editorial_plan(brand, history):
     """Gemini primary, Groq backup, then a local editorial fallback."""
-    pillar = random.choice(brand.get("pillars") or ["Digital Self-Control"])
+    selected_pillar = choose_pillar(random)
+    pillar = selected_pillar["label"]
     category = random.choice(VIDEO_CATEGORIES)
+    post_type = choose_post_type(random, supported=("short_video",))
     recent = ", ".join(history[-15:]) if history else "None"
     system_prompt = (
         "You are the editorial director for Nūr. Always spell the brand exactly as Nūr. "
@@ -507,7 +514,7 @@ def generate_editorial_plan(brand, history):
         "Never shame people, induce guilt, use fear-based marketing, invent statistics, "
         "fabricate religious quotations, or claim unverified app features exist. "
         "Use British English. Be calm, intelligent, precise and human. "
-        "Short video storytelling must use Hook → Open Loop → Development → Mid-video Re-hook → Payoff. "
+        "Short video storytelling must use Hook → Open Loop → Development → Mid-video Re-hook → Payoff. The complete rendered film including its end card must be 20–30 seconds. Keep combined scene narration to approximately 18–27 seconds and divide the timing across four scenes; do not pad scenes with long pauses. "
         "The four scenes must respectively establish curiosity, develop the idea, renew interest, "
         "and resolve with a practical compassionate payoff. Never use shame, guilt, fear, "
         "exaggerated claims or manipulative cliffhangers. Create audience recognition, a real tension, "
@@ -581,12 +588,15 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         for key in ("topic_slug", "pillar_label", "caption_image", "caption_video"):
             if not isinstance(plan[key], str) or not plan[key].strip():
                 raise ValueError(f"{key} must be non-empty text.")
+        plan["pillar_label"] = selected_pillar["label"]
         plan["caption_image"] = enforce_wordmark(plan["caption_image"])
         plan["caption_video"] = enforce_wordmark(plan["caption_video"])
         plan["graphic"]["headline"] = enforce_wordmark(plan["graphic"]["headline"])
         plan["graphic"]["subtext"] = enforce_wordmark(plan["graphic"]["subtext"])
         plan = repair_payoff_action(plan)
         validate_story_plan(plan)
+        validate_content(plan)
+        plan["rulebook"] = build_rulebook_metadata(selected_pillar, post_type)
         return plan
 
     def fallback_plan():
@@ -617,6 +627,11 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         try:
             studio_plan = json.loads(Path(studio_plan_path).read_text(encoding="utf-8"))
             validated = validate_plan(studio_plan)
+            author_provider = (validated.get("rulebook") or {}).get("author_provider")
+            if not author_provider and os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes"):
+                raise RuntimeError("Studio storyboard must include its author provider so the second-model critique can be independent.")
+            critique = run_second_model_critique(validated, author_provider=author_provider)
+            validated["editorial_critique"] = critique
             print("Using the validated AI Creative Director storyboard supplied by Nūr Studio.")
             return validated
         except Exception as error:
@@ -679,8 +694,14 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
             if first < 0 or last <= first:
                 raise ValueError("Provider did not return a JSON object.")
             plan = validate_plan(json.loads(raw[first:last + 1]))
+            plan["rulebook"]["author_provider"] = provider
+            critique = run_second_model_critique(plan, author_provider=provider)
+            plan["editorial_critique"] = critique
+            print(f"Independent critique passed using {critique.get('provider', 'unavailable')}.")
             print(f"Editorial plan generated successfully with {provider.title()}.")
             return plan
+        except EditorialCritiqueRejected:
+            raise
         except Exception as error:
             print(f"{provider.title()} failed: {type(error).__name__}: {sanitize_diagnostic_text(error, 300)}")
 
@@ -1001,6 +1022,13 @@ def run_qa(image_path, video_path, plan):
         if term in lowered:
             failures.append(f"Potentially shaming language found: {term}")
 
+    scene_assets = plan.get("_generated_scene_paths", [])
+    visual_report = inspect_generated_scenes(scene_assets) if scene_assets else {
+        "status": "not_run", "reason": "Generated scene paths were not supplied to QA.",
+        "manual_review_required": True,
+    }
+    if visual_report.get("status") == "failed":
+        failures.append("Generated scene image technical checks failed: " + ", ".join(visual_report.get("failures", [])))
     if failures:
         raise RuntimeError("Quality checks failed:\n- " + "\n- ".join(failures))
 
@@ -1011,8 +1039,11 @@ def run_qa(image_path, video_path, plan):
             "Generated text brand spelling",
             "Four distinct scene visual prompts",
             "Basic non-shaming language check",
+            "Generated scene image integrity and framing checks",
         ],
         "media_metadata": output_validation["metadata"],
+        "visual_quality": visual_report,
+        "ai_media_disclosure": {"required_if_realistic": True, "status": "pending_human_confirmation"},
         "manual_review_required": True,
         "manual_review_note": (
             "Automated checks cannot reliably detect watermarks, poor composition "
@@ -1049,6 +1080,11 @@ async def run_pipeline():
     plan = generate_editorial_plan(brand, history)
     save_json(OUTPUT / "studio_storyboard.json", plan)
     editorial_quality = evaluate_editorial_plan(plan)
+    if editorial_quality["score"] < 80:
+        raise RuntimeError("Editorial quality gate failed: minimum 80/100 required before image generation.")
+    critique = plan.get("editorial_critique", {})
+    if critique.get("status") == "unavailable" and os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes"):
+        raise RuntimeError("Strict AI media mode requires a successful independent editorial critique.")
     update_stage(run_manifest, "editorial_plan", "completed", "Editorial plan created and scored")
     save_run_manifest(manifest_path, run_manifest)
     quality_score = editorial_quality["score"]
@@ -1168,6 +1204,7 @@ async def run_pipeline():
                 run_manifest["story_mode"]["reference_status"] = "generated_but_scene_conditioning_failed"
             else:
                 run_manifest["story_mode"]["reference_status"] = "local_consistent_illustration_fallback"
+        plan["_generated_scene_paths"] = [str(path) for path in scene_set["images"]]
         run_manifest["story_mode"]["scene_visual_source"] = scene_set["source"]
         run_manifest["story_mode"]["scene_fallback_reason"] = scene_set["fallback_reason"]
         save_run_manifest(manifest_path, run_manifest)
@@ -1184,6 +1221,7 @@ async def run_pipeline():
         save_run_manifest(manifest_path, run_manifest)
 
         segments = []
+        caption_segments = []
         for index, scene in enumerate(
             plan["video"]["scenes"]
         ):
@@ -1231,7 +1269,11 @@ async def run_pipeline():
 
             audio = temp / f"voice_{index}.mp3"
             await make_voiceover(scene["voiceover"], audio)
-            duration = probe_duration(audio) + 0.6
+            voice_duration = probe_duration(audio)
+            duration = voice_duration + 0.6
+            caption_file = temp / f"scene_{index}.srt"
+            write_srt(scene["voiceover"], voice_duration, caption_file)
+            caption_segments.append(caption_file)
             segment = temp / f"segment_{index}.mp4"
             agnes_clip = None
 
@@ -1306,6 +1348,24 @@ async def run_pipeline():
         video_path = OUTPUT / "nur_reel.mp4"
         join_video_segments(segments, video_path, transitions=[scene.get("transition", "fade") for scene in plan["video"]["scenes"]] + ["fade"])
 
+        # Captions are timed proportionally to each spoken narration duration.
+        # This is approximate alignment, not word-level speech recognition.
+        caption_tracks = []
+        for index, scene in enumerate(plan["video"]["scenes"]):
+            spoken = probe_duration(temp / f"voice_{index}.mp3")
+            segment_duration = spoken + 0.6
+            caption_tracks.append((scene["voiceover"], spoken, segment_duration))
+        caption_tracks.append((
+            "Nūr. Build the person you want to become.",
+            probe_duration(end_audio),
+            end_duration,
+        ))
+        combined_srt = temp / "captions.srt"
+        combined_srt.write_text(build_combined_srt(caption_tracks), encoding="utf-8")
+        captioned_video = OUTPUT / "nur_reel_captioned.mp4"
+        burn_subtitle_track(video_path, combined_srt, captioned_video)
+        captioned_video.replace(video_path)
+
         update_stage(run_manifest, "video_join", "completed")
         run_manifest["outputs"]["image"] = str(image_path)
         run_manifest["outputs"]["video"] = str(video_path)
@@ -1329,6 +1389,9 @@ async def run_pipeline():
                 "assets": ASSET_ATTRIBUTIONS,
                 "editorial_quality": editorial_quality,
                 "human_review": build_human_review_checklist(),
+                "editorial_critique": plan.get("editorial_critique", {"status": "unavailable"}),
+                "rulebook": plan.get("rulebook", {}),
+                "ai_media_disclosure": qa.get("ai_media_disclosure", {}),
                 "qa": qa,
             },
         )
@@ -1350,6 +1413,85 @@ async def run_pipeline():
         print(f"Image: {image_path}")
         print(f"Video: {video_path}")
         print("Manual review is required before publishing.")
+
+
+def critique_with_gemini(plan: dict[str, Any], api_key: str, preferred: str | None = None) -> dict[str, Any]:
+    from editorial_critique import build_critique_prompt, parse_critique
+    model=discover_gemini_model(api_key,preferred)
+    response=post_gemini_with_retries(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        headers={"x-goog-api-key":api_key,"Content-Type":"application/json"},
+        json={
+            "systemInstruction":{"parts":[{"text":"You are an independent reviewer. Return only the requested JSON."}]},
+            "contents":[{"role":"user","parts":[{"text":build_critique_prompt(plan)}]}],
+            "generationConfig":{"temperature":0.1,"responseMimeType":"application/json"},
+        },
+        timeout=(45,60),
+    )
+    if not response.ok:
+        raise RuntimeError("Gemini critique "+provider_error(response))
+    raw=response.json()["candidates"][0]["content"]["parts"][0]["text"]
+    return {"provider":"gemini","model":model,**parse_critique(raw)}
+
+
+def critique_with_groq(plan: dict[str, Any], api_key: str, preferred: str | None = None) -> dict[str, Any]:
+    from editorial_critique import build_critique_prompt, parse_critique
+    model=discover_groq_model(api_key,preferred)
+    response=requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization":f"Bearer {api_key}","Content-Type":"application/json"},
+        json={"model":model,"messages":[
+            {"role":"system","content":"You are an independent reviewer. Return only the requested JSON."},
+            {"role":"user","content":build_critique_prompt(plan)},
+        ],"temperature":0.1,"response_format":{"type":"json_object"}},
+        timeout=90,
+    )
+    if not response.ok:
+        raise RuntimeError("Groq critique "+provider_error(response))
+    raw=response.json()["choices"][0]["message"]["content"]
+    return {"provider":"groq","model":model,**parse_critique(raw)}
+
+
+class EditorialCritiqueRejected(RuntimeError):
+    """A valid independent critic rejected the creative plan; do not retry author models."""
+
+
+def run_second_model_critique(plan: dict[str, Any], author_provider: str | None = None) -> dict[str, Any]:
+    """Use a provider different from the author; never override a valid rejection."""
+    gemini_key=os.environ.get("GEMINI_API_KEY","").strip()
+    groq_key=os.environ.get("GROQ_API_KEY","").strip()
+    candidates=[]
+    if author_provider != "gemini" and gemini_key:
+        candidates.append(("gemini", lambda: critique_with_gemini(plan, gemini_key, os.environ.get("GEMINI_MODEL"))))
+    if author_provider != "groq" and groq_key:
+        candidates.append(("groq", lambda: critique_with_groq(plan, groq_key, os.environ.get("GROQ_MODEL"))))
+    if not candidates:
+        if os.getenv("NUR_STRICT_AI_MEDIA","").strip().lower() in ("1","true","yes"):
+            raise RuntimeError("Strict AI media mode requires an alternate configured editorial provider for independent critique.")
+        return {"status":"unavailable","reason":"No alternate configured provider","human_review_required":True}
+    failures=[]
+    for name,call in candidates:
+        try:
+            result=call()
+        except Exception as exc:
+            failures.append(f"{name}: {type(exc).__name__}: {sanitize_diagnostic_text(exc,220)}")
+            continue
+        # Once a valid critique exists, its rejection is authoritative. Do not
+        # ask another model until one agrees simply to obtain a pass.
+        result["status"]="completed"
+        result["author_provider"]=author_provider
+        criteria=result["criteria"]
+        score=sum(criteria.values())
+        minimum=min(criteria.values())
+        result["quality_score"]=score
+        result["quality_max_score"]=30
+        result["quality_minimum"]=3
+        if not result["approved"] or result["blocking_issues"]:
+            raise EditorialCritiqueRejected("Independent editorial critique rejected content: "+ "; ".join(result["blocking_issues"][:5]))
+        if score<24 or minimum<3:
+            raise EditorialCritiqueRejected(f"Independent editorial critique scored {score}/30; requires at least 24/30 and no criterion below 3.")
+        return result
+    raise RuntimeError("Independent editorial critique failed: "+" | ".join(failures))
 
 
 if __name__ == "__main__":

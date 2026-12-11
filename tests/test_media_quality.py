@@ -160,6 +160,28 @@ class MediaQualityTests(unittest.TestCase):
                 self.assertEqual(image.mode, "RGBA")
                 self.assertEqual(image.size, (1080, 1920))
 
+    @patch("media_quality.subprocess.run")
+    def test_burn_subtitle_track_uses_libass_and_preserves_audio(self, run):
+        from media_quality import burn_subtitle_track
+        run.return_value.returncode = 0
+        with tempfile.TemporaryDirectory() as folder:
+            video=Path(folder)/"source.mp4"
+            srt=Path(folder)/"captions.srt"
+            output=Path(folder)/"captioned.mp4"
+            video.write_bytes(b"source")
+            srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nOne small step\n",encoding="utf-8")
+            def create_output(*args,**kwargs):
+                output.write_bytes(b"x"*60000)
+                return run.return_value
+            run.side_effect=create_output
+            result=burn_subtitle_track(video,srt,output)
+            self.assertEqual(result,output)
+        command=run.call_args.args[0]
+        self.assertIn("-c:a",command)
+        self.assertIn("copy",command)
+        self.assertTrue(any("subtitles=" in item for item in command))
+
+
 
 if __name__ == "__main__":
     unittest.main()

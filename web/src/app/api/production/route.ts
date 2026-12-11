@@ -37,10 +37,15 @@ export async function POST(request: NextRequest) {
   const limit = rateLimit(request, "production-dispatch", 3, 60 * 60 * 1000);
   if (!limit.allowed) return NextResponse.json({ error: "Production request limit reached. Try again later." }, { status: 429 });
   try {
-    const body = await request.json() as { blueprint?: unknown; brief?: unknown; audience?: unknown };
+    const body = await request.json() as { blueprint?: unknown; brief?: unknown; audience?: unknown; authorProvider?: unknown };
     let serialized = "";
     let campaignBrief = "";
+    let authorProvider = "";
     if (body.blueprint !== undefined) {
+      if (body.authorProvider !== "gemini" && body.authorProvider !== "groq") {
+        return NextResponse.json({ error: "The storyboard author provider is required for independent review." }, { status: 400 });
+      }
+      authorProvider = body.authorProvider;
       const parsed = directorResponseSchema.safeParse(body.blueprint);
       if (!parsed.success) return NextResponse.json({ error: "The storyboard is invalid. Regenerate or review it before production." }, { status: 400 });
       serialized = JSON.stringify(parsed.data);
@@ -64,7 +69,7 @@ export async function POST(request: NextRequest) {
         signal: AbortSignal.timeout(20_000),
         body: JSON.stringify({
           ref: "development",
-          inputs: { studio_request_id: requestId, studio_storyboard_json: serialized, studio_campaign_brief: campaignBrief }
+          inputs: { studio_request_id: requestId, studio_storyboard_json: serialized, studio_campaign_brief: campaignBrief, studio_author_provider: authorProvider }
         })
       }
     );
