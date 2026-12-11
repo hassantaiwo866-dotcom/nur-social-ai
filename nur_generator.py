@@ -514,7 +514,7 @@ def generate_editorial_plan(brand, history):
         "Never shame people, induce guilt, use fear-based marketing, invent statistics, "
         "fabricate religious quotations, or claim unverified app features exist. "
         "Use British English. Be calm, intelligent, precise and human. "
-        "Short video storytelling must use Hook → Open Loop → Development → Mid-video Re-hook → Payoff. "
+        "Short video storytelling must use Hook → Open Loop → Development → Mid-video Re-hook → Payoff. The complete rendered film including its end card must be 20–30 seconds. Keep combined scene narration to approximately 18–27 seconds and divide the timing across four scenes; do not pad scenes with long pauses. "
         "The four scenes must respectively establish curiosity, develop the idea, renew interest, "
         "and resolve with a practical compassionate payoff. Never use shame, guilt, fear, "
         "exaggerated claims or manipulative cliffhangers. Create audience recognition, a real tension, "
@@ -694,11 +694,14 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
             if first < 0 or last <= first:
                 raise ValueError("Provider did not return a JSON object.")
             plan = validate_plan(json.loads(raw[first:last + 1]))
+            plan["rulebook"]["author_provider"] = provider
             critique = run_second_model_critique(plan, author_provider=provider)
             plan["editorial_critique"] = critique
             print(f"Independent critique passed using {critique.get('provider', 'unavailable')}.")
             print(f"Editorial plan generated successfully with {provider.title()}.")
             return plan
+        except EditorialCritiqueRejected:
+            raise
         except Exception as error:
             print(f"{provider.title()} failed: {type(error).__name__}: {sanitize_diagnostic_text(error, 300)}")
 
@@ -1449,6 +1452,10 @@ def critique_with_groq(plan: dict[str, Any], api_key: str, preferred: str | None
     return {"provider":"groq","model":model,**parse_critique(raw)}
 
 
+class EditorialCritiqueRejected(RuntimeError):
+    """A valid independent critic rejected the creative plan; do not retry author models."""
+
+
 def run_second_model_critique(plan: dict[str, Any], author_provider: str | None = None) -> dict[str, Any]:
     """Use a provider different from the author; never override a valid rejection."""
     gemini_key=os.environ.get("GEMINI_API_KEY","").strip()
@@ -1480,9 +1487,9 @@ def run_second_model_critique(plan: dict[str, Any], author_provider: str | None 
         result["quality_max_score"]=30
         result["quality_minimum"]=3
         if not result["approved"] or result["blocking_issues"]:
-            raise RuntimeError("Independent editorial critique rejected content: "+ "; ".join(result["blocking_issues"][:5]))
+            raise EditorialCritiqueRejected("Independent editorial critique rejected content: "+ "; ".join(result["blocking_issues"][:5]))
         if score<24 or minimum<3:
-            raise RuntimeError(f"Independent editorial critique scored {score}/30; requires at least 24/30 and no criterion below 3.")
+            raise EditorialCritiqueRejected(f"Independent editorial critique scored {score}/30; requires at least 24/30 and no criterion below 3.")
         return result
     raise RuntimeError("Independent editorial critique failed: "+" | ".join(failures))
 
