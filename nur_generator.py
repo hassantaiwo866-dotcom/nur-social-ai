@@ -1351,6 +1351,11 @@ async def run_pipeline():
             spoken = probe_duration(temp / f"voice_{index}.mp3")
             segment_duration = spoken + 0.6
             caption_tracks.append((scene["voiceover"], spoken, segment_duration))
+        caption_tracks.append((
+            "Nūr. Build the person you want to become.",
+            probe_duration(end_audio),
+            end_duration,
+        ))
         combined_srt = temp / "captions.srt"
         combined_srt.write_text(build_combined_srt(caption_tracks), encoding="utf-8")
         captioned_video = OUTPUT / "nur_reel_captioned.mp4"
@@ -1462,8 +1467,16 @@ def run_second_model_critique(plan: dict[str, Any], author_provider: str | None 
             result=call()
             result["status"]="completed"
             result["author_provider"]=author_provider
+            criteria = result["criteria"]
+            score = sum(criteria.values())
+            minimum = min(criteria.values())
+            result["quality_score"] = score
+            result["quality_max_score"] = 30
+            result["quality_minimum"] = 3
             if not result["approved"] or result["blocking_issues"]:
                 raise RuntimeError("Independent editorial critique rejected content: "+ "; ".join(result["blocking_issues"][:5]))
+            if score < 24 or minimum < 3:
+                raise RuntimeError(f"Independent editorial critique scored {score}/30; requires at least 24/30 and no criterion below 3.")
             return result
         except Exception as exc:
             failures.append(f"{name}: {type(exc).__name__}: {sanitize_diagnostic_text(exc,220)}")
