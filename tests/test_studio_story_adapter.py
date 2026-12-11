@@ -61,6 +61,17 @@ class StudioStoryAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "image_prompt"):
             build_python_plan(blueprint)
 
+    def test_rejects_shaming_language_in_reviewed_storyboard(self):
+        blueprint = sample()
+        blueprint["scenes"][0]["narration"] = "You are broken and need to change."
+        with self.assertRaisesRegex(ValueError, "Media rulebook rejected"):
+            build_python_plan(blueprint)
+
+    def test_attaches_rulebook_metadata_to_reviewed_storyboard(self):
+        plan = build_python_plan(sample())
+        self.assertEqual(plan["rulebook"]["version"], "1.0")
+        self.assertTrue(plan["rulebook"]["human_review_required"])
+
 
 if __name__ == "__main__":
     unittest.main()
