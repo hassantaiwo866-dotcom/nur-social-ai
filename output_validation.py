@@ -87,7 +87,7 @@ def validate_media_outputs(image_path, video_path, runner=subprocess.run):
             "Video metadata readable",
             "Video frame 1080x1920",
             "Video frame rate valid",
-            "Video duration within 12–60 seconds",
+            "Video duration within 20–30 seconds",
             "Audio stream present",
         ],
         "metadata": {
