@@ -627,7 +627,7 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         try:
             studio_plan = json.loads(Path(studio_plan_path).read_text(encoding="utf-8"))
             validated = validate_plan(studio_plan)
-            critique = run_second_model_critique(validated, author_provider=None)
+            critique = run_second_model_critique(validated, author_provider=os.environ.get("NUR_STUDIO_AUTHOR_PROVIDER", "gemini").strip().lower())
             validated["editorial_critique"] = critique
             print("Using the validated AI Creative Director storyboard supplied by Nūr Studio.")
             return validated
@@ -1447,7 +1447,7 @@ def critique_with_groq(plan: dict[str, Any], api_key: str, preferred: str | None
 
 
 def run_second_model_critique(plan: dict[str, Any], author_provider: str | None = None) -> dict[str, Any]:
-    """Require an alternate configured provider for strict production runs."""
+    """Use a provider different from the author; never override a valid rejection."""
     gemini_key=os.environ.get("GEMINI_API_KEY","").strip()
     groq_key=os.environ.get("GROQ_API_KEY","").strip()
     candidates=[]
@@ -1457,29 +1457,31 @@ def run_second_model_critique(plan: dict[str, Any], author_provider: str | None 
         candidates.append(("groq", lambda: critique_with_groq(plan, groq_key, os.environ.get("GROQ_MODEL"))))
     if not candidates:
         if os.getenv("NUR_STRICT_AI_MEDIA","").strip().lower() in ("1","true","yes"):
-            raise RuntimeError("Strict AI media mode requires a second configured editorial provider for independent critique.")
+            raise RuntimeError("Strict AI media mode requires an alternate configured editorial provider for independent critique.")
         return {"status":"unavailable","reason":"No alternate configured provider","human_review_required":True}
     failures=[]
     for name,call in candidates:
         try:
             result=call()
-            result["status"]="completed"
-            result["author_provider"]=author_provider
-            criteria = result["criteria"]
-            score = sum(criteria.values())
-            minimum = min(criteria.values())
-            result["quality_score"] = score
-            result["quality_max_score"] = 30
-            result["quality_minimum"] = 3
-            if not result["approved"] or result["blocking_issues"]:
-                raise RuntimeError("Independent editorial critique rejected content: "+ "; ".join(result["blocking_issues"][:5]))
-            if score < 24 or minimum < 3:
-                raise RuntimeError(f"Independent editorial critique scored {score}/30; requires at least 24/30 and no criterion below 3.")
-            return result
         except Exception as exc:
             failures.append(f"{name}: {type(exc).__name__}: {sanitize_diagnostic_text(exc,220)}")
+            continue
+        # Once a valid critique exists, its rejection is authoritative. Do not
+        # ask another model until one agrees simply to obtain a pass.
+        result["status"]="completed"
+        result["author_provider"]=author_provider
+        criteria=result["criteria"]
+        score=sum(criteria.values())
+        minimum=min(criteria.values())
+        result["quality_score"]=score
+        result["quality_max_score"]=30
+        result["quality_minimum"]=3
+        if not result["approved"] or result["blocking_issues"]:
+            raise RuntimeError("Independent editorial critique rejected content: "+ "; ".join(result["blocking_issues"][:5]))
+        if score<24 or minimum<3:
+            raise RuntimeError(f"Independent editorial critique scored {score}/30; requires at least 24/30 and no criterion below 3.")
+        return result
     raise RuntimeError("Independent editorial critique failed: "+" | ".join(failures))
-
 
 
 if __name__ == "__main__":
