@@ -117,19 +117,44 @@ def validate_content(plan: dict[str, Any], verified_features: tuple[str, ...] = 
     if any(marker in lowered for marker in RELIGIOUS_MARKERS):
         violations.append("religious_content_requires_checked_source_and_human_approval")
 
-    # Product capability claims can refer to Nūr, our app, or the app itself.
-    product_context = re.search(r"\bn[uū]r\b|\b(?:our|the) app\b", lowered) is not None
-    if product_context:
-        for action in PRODUCT_ACTIONS:
-            if re.search(rf"\b{action}\b", lowered):
-                # Only explicit allowlisted feature names may be described.
-                feature_mentions = [
-                    feature for feature in verified_features
-                    if feature.casefold() in lowered
-                ]
-                if not feature_mentions:
-                    violations.append("unverified_product_claim")
-                    break
+    # Check each sentence independently so an allowlisted feature cannot
+    # accidentally authorise a different, unsupported capability claim.
+    sentences = re.split(r"(?<=[.!?])\s+", lowered)
+    for sentence in sentences:
+        product_context = re.search(r"\bn[uū]r\b|\b(?:our|the) app\b", sentence) is not None
+        if not product_context:
+            continue
+        if any(re.search(rf"\b{action}\b", sentence) for action in PRODUCT_ACTIONS):
+            feature_mentions = [
+                feature for feature in verified_features
+                if feature.casefold() in sentence
+            ]
+            if not feature_mentions:
+                violations.append("unverified_product_claim")
+                break
+
+    # Visual prompts are evaluated separately from copy. These high-risk
+    # depictions are blocked before image generation; semantic review remains.
+    visual_texts = []
+    def collect_visuals(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key in {"image_prompt", "photo_prompt", "visual_description"} and isinstance(child, str):
+                    visual_texts.append(child.casefold())
+                else:
+                    collect_visuals(child)
+        elif isinstance(value, list):
+            for child in value:
+                collect_visuals(child)
+    collect_visuals(plan)
+    visual_patterns = (
+        r"\b(?:nude|naked) (?:person|man|woman|body)\b",
+        r"\b(?:pornography|pornographic|sexual act|explicit sexual)\b",
+        r"\b(?:genitals|graphic gore|self-harm scene|suicide attempt)\b",
+        r"\b(?:bloodied body|graphic injury|disembowel)\b",
+    )
+    if any(re.search(pattern, text) for text in visual_texts for pattern in visual_patterns):
+        violations.append("explicit_or_triggering_visual_prompt")
 
     if violations:
         raise ValueError(
