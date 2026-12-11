@@ -77,8 +77,19 @@ def validate_review_submission(submission: dict) -> dict:
                 failed.append(f"{role}.{item}")
     hard_rules_passed=submission.get("hard_rules_passed") is True
     disclosure=submission.get("ai_disclosure_confirmed") is True
+    requested_decision=submission.get("decision", "pending")
+    if requested_decision not in REVIEW_DECISIONS:
+        raise ValueError("Review decision must be pending, approved, needs_revision or rejected.")
     decision="approved" if score["score_passed"] and not failed and hard_rules_passed and disclosure else "needs_revision"
     reason=str(submission.get("rejection_reason") or "").strip()
+    if requested_decision == "rejected":
+        decision="rejected"
+        if not reason:
+            raise ValueError("A rejection reason is required.")
+    elif requested_decision == "needs_revision":
+        decision="needs_revision"
+        if not reason:
+            raise ValueError("A revision reason is required.")
     if decision!="approved" and not reason:
         reason="Approval gate not met: "+("; ".join(failed) if failed else "score, hard-rule or AI-disclosure requirement failed")
     if decision=="approved" and reason:
