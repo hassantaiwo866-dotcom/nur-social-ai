@@ -1488,6 +1488,36 @@ class EditorialCritiqueRejected(RuntimeError):
     """A valid independent critic rejected the creative plan; do not retry author models."""
 
 
+def _format_critique_rejection(result: dict[str, Any], criteria: dict[str, int],
+                               score: int, minimum: int) -> str:
+    """Build concise, sanitized diagnostics without dumping the campaign plan."""
+    provider = sanitize_diagnostic_text(result.get("provider") or "unknown", 40)
+    model = sanitize_diagnostic_text(result.get("model") or "unknown", 80)
+    breakdown = ", ".join(f"{key}={value}/5" for key, value in criteria.items())
+    issues = [
+        sanitize_diagnostic_text(item, 140)
+        for item in result.get("blocking_issues", [])[:5]
+    ]
+    suggestions = [
+        sanitize_diagnostic_text(item, 140)
+        for item in result.get("suggestions", [])[:4]
+    ]
+    parts = [
+        f"provider={provider}",
+        f"model={model}",
+        f"score={score}/30",
+        f"minimum_criterion={minimum}/5",
+        f"criteria=[{breakdown}]",
+    ]
+    if issues:
+        parts.append("blocking_issues=[" + " | ".join(issues) + "]")
+    if suggestions:
+        parts.append("suggestions=[" + " | ".join(suggestions) + "]")
+    if not result.get("approved"):
+        parts.append("critic_decision=not_approved")
+    return "; ".join(parts)
+
+
 def run_second_model_critique(plan: dict[str, Any], author_provider: str | None = None) -> dict[str, Any]:
     """Use a provider different from the author; never override a valid rejection."""
     gemini_key=os.environ.get("GEMINI_API_KEY","").strip()
@@ -1518,10 +1548,13 @@ def run_second_model_critique(plan: dict[str, Any], author_provider: str | None 
         result["quality_score"]=score
         result["quality_max_score"]=30
         result["quality_minimum"]=3
-        if not result["approved"] or result["blocking_issues"]:
-            raise EditorialCritiqueRejected("Independent editorial critique rejected content: "+ "; ".join(result["blocking_issues"][:5]))
-        if score<24 or minimum<3:
-            raise EditorialCritiqueRejected(f"Independent editorial critique scored {score}/30; requires at least 24/30 and no criterion below 3.")
+        if not result["approved"] or result["blocking_issues"] or score<24 or minimum<3:
+            details = _format_critique_rejection(result, criteria, score, minimum)
+            raise EditorialCritiqueRejected(
+                "Independent editorial critique rejected content: "
+                + details
+                + "; requires at least 24/30 and no criterion below 3."
+            )
         return result
     raise RuntimeError("Independent editorial critique failed: "+" | ".join(failures))
 
