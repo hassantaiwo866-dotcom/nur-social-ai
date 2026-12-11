@@ -62,3 +62,35 @@ def write_srt(text: str, duration: float, destination: str | Path) -> Path:
     path=Path(destination)
     path.write_text(build_srt(text,duration),encoding="utf-8")
     return path
+
+def build_combined_srt(tracks, transition_overlap: float = 0.35) -> str:
+    """Combine (text, spoken_duration, segment_duration) tracks on the joined timeline."""
+    if not tracks:
+        raise ValueError("At least one caption track is required.")
+    cursor=0.0
+    counter=1
+    output=[]
+    for text, spoken_duration, segment_duration in tracks:
+        raw=build_srt(text,spoken_duration)
+        for block in raw.strip().splitlines():
+            pass
+        blocks=raw.strip().split("\n\n")
+        for block in blocks:
+            lines=block.splitlines()
+            if len(lines)<3 or " --> " not in lines[1]:
+                continue
+            start_text,end_text=lines[1].split(" --> ",1)
+            def seconds(value):
+                hh,mm,rest=value.split(":")
+                ss,ms=rest.split(",")
+                return int(hh)*3600+int(mm)*60+int(ss)+int(ms)/1000
+            start=cursor+seconds(start_text)
+            end=cursor+seconds(end_text)
+            output.append(
+                f"{counter}\n{_timestamp(start)} --> {_timestamp(end)}\n"
+                + "\n".join(lines[2:])
+            )
+            counter+=1
+        cursor+=max(0.01,float(segment_duration)-float(transition_overlap))
+    return "\n\n".join(output)+"\n"
+
