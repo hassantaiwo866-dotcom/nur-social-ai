@@ -1399,23 +1399,6 @@ async def run_pipeline():
         print("Manual review is required before publishing.")
 
 
-if __name__ == "__main__":
-    try:
-        asyncio.run(run_pipeline())
-    except Exception as exc:
-        try:
-            manifest_path = OUTPUT / "production_run.json"
-            manifest = load_json(manifest_path, new_run_manifest("failed_run"))
-            record_failure(manifest, exc)
-            save_run_manifest(manifest_path, manifest)
-        except Exception as manifest_error:
-            print(f"Could not save production failure manifest: {type(manifest_error).__name__}")
-        # Do not let Python's final traceback print a raw requests/FFmpeg
-        # exception (which can contain authenticated URLs or provider payloads).
-        raise RuntimeError(
-            f"Production run failed: {sanitize_diagnostic_text(exc, 500)}"
-        ) from None
-
 def critique_with_gemini(plan: dict[str, Any], api_key: str, preferred: str | None = None) -> dict[str, Any]:
     from editorial_critique import build_critique_prompt, parse_critique
     model=discover_gemini_model(api_key,preferred)
@@ -1459,9 +1442,9 @@ def run_second_model_critique(plan: dict[str, Any], author_provider: str | None 
     groq_key=os.environ.get("GROQ_API_KEY","").strip()
     candidates=[]
     if author_provider != "gemini" and gemini_key:
-        candidates.append(("gemini",lambda:critique_with_gemini(plan,gemini_key,os.environ.get("GEMINI_MODEL")))
+        candidates.append(("gemini", lambda: critique_with_gemini(plan, gemini_key, os.environ.get("GEMINI_MODEL"))))
     if author_provider != "groq" and groq_key:
-        candidates.append(("groq",lambda:critique_with_groq(plan,groq_key,os.environ.get("GROQ_MODEL")))
+        candidates.append(("groq", lambda: critique_with_groq(plan, groq_key, os.environ.get("GROQ_MODEL"))))
     if not candidates:
         if os.getenv("NUR_STRICT_AI_MEDIA","").strip().lower() in ("1","true","yes"):
             raise RuntimeError("Strict AI media mode requires a second configured editorial provider for independent critique.")
@@ -1479,3 +1462,21 @@ def run_second_model_critique(plan: dict[str, Any], author_provider: str | None 
             failures.append(f"{name}: {type(exc).__name__}: {sanitize_diagnostic_text(exc,220)}")
     raise RuntimeError("Independent editorial critique failed: "+" | ".join(failures))
 
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(run_pipeline())
+    except Exception as exc:
+        try:
+            manifest_path = OUTPUT / "production_run.json"
+            manifest = load_json(manifest_path, new_run_manifest("failed_run"))
+            record_failure(manifest, exc)
+            save_run_manifest(manifest_path, manifest)
+        except Exception as manifest_error:
+            print(f"Could not save production failure manifest: {type(manifest_error).__name__}")
+        # Do not let Python's final traceback print a raw requests/FFmpeg
+        # exception (which can contain authenticated URLs or provider payloads).
+        raise RuntimeError(
+            f"Production run failed: {sanitize_diagnostic_text(exc, 500)}"
+        ) from None
