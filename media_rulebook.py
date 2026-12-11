@@ -48,6 +48,7 @@ BANNED_PATTERNS = (
     (r"\bhustle\b", "banned_phrase"),
     (r"\b(?:an? )?addict(?:ed)?\b", "stigmatising_label"),
     (r"\byou are broken\b", "shaming_language"),
+    (r"\b(?:you are|you're|youre)\s+(?:a\s+)?failure\b", "shaming_language"),
     # Block language that attacks a person's worth, not neutral discussion of
     # setbacks, failure, difficulty or vulnerability.
     (r"\b(?:you are|you're|youre)\s+(?:so\s+)?weak\b", "shaming_language"),
