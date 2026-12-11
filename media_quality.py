@@ -340,3 +340,26 @@ def render_editorial_poster(plan, destination, photo_path):
 
     canvas.save(destination, format="PNG", optimize=True)
     return Path(destination)
+
+def burn_subtitle_track(video_path, subtitle_path, destination, runner=subprocess.run):
+    """Burn a UTF-8 SRT track into the final MP4 without re-encoding audio."""
+    video_path=Path(video_path)
+    subtitle_path=Path(subtitle_path)
+    destination=Path(destination)
+    if not video_path.is_file() or not subtitle_path.is_file():
+        raise ValueError("Video and subtitle files are required.")
+    # FFmpeg's subtitles filter uses libass. Paths are escaped for filter syntax.
+    escaped=str(subtitle_path.resolve()).replace("\\","/").replace(":","\\:").replace("'","\\'")
+    style="FontName=DejaVu Sans,FontSize=18,PrimaryColour=&H00F5F0E1,OutlineColour=&H80000000,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=300"
+    result=runner([
+        "ffmpeg","-y","-i",str(video_path),
+        "-vf",f"subtitles='{escaped}':force_style='{style}'",
+        "-c:v","libx264","-preset","medium","-crf","19",
+        "-c:a","copy","-movflags","+faststart",str(destination)
+    ],capture_output=True,text=True,check=False)
+    if result.returncode!=0:
+        raise RuntimeError("FFmpeg could not burn the timed caption track.")
+    if not destination.is_file() or destination.stat().st_size<50_000:
+        raise RuntimeError("Captioned video output is missing or invalid.")
+    return destination
+
