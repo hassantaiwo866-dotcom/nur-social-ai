@@ -262,6 +262,38 @@ def provider_error(response):
     return sanitize_diagnostic_text(f"HTTP {response.status_code}: {str(detail)[:500]}", 500)
 
 
+def post_groq_with_retries(url, *, attempts=3, **request_kwargs):
+    """Retry transient Groq critique transport/status failures within a fixed bound."""
+    transient_statuses = (429, 500, 502, 503, 504)
+    for attempt in range(attempts):
+        try:
+            response = requests.post(url, **request_kwargs)
+        except (requests.Timeout, requests.ConnectionError) as error:
+            if attempt == attempts - 1:
+                raise RuntimeError(
+                    f"Groq critique request failed after {attempts} attempts ({type(error).__name__})."
+                ) from None
+            delay = 2 ** attempt
+            print(
+                f"Groq critique transport {type(error).__name__}; "
+                f"retrying in {delay}s (attempt {attempt + 2}/{attempts})."
+            )
+            time.sleep(delay)
+            continue
+
+        if response.status_code not in transient_statuses or attempt == attempts - 1:
+            return response
+
+        delay = 2 ** attempt
+        print(
+            f"Groq critique returned transient HTTP {response.status_code}; "
+            f"retrying in {delay}s (attempt {attempt + 2}/{attempts})."
+        )
+        time.sleep(delay)
+
+    raise RuntimeError("Groq critique request ended without a response.")
+
+
 def post_gemini_with_retries(url, *, attempts=3, **request_kwargs):
     """Retry transient HTTP and transport failures without exceeding the attempt limit."""
     transient_statuses = (429, 500, 502, 503, 504)
@@ -1437,7 +1469,7 @@ def critique_with_gemini(plan: dict[str, Any], api_key: str, preferred: str | No
 def critique_with_groq(plan: dict[str, Any], api_key: str, preferred: str | None = None) -> dict[str, Any]:
     from editorial_critique import build_critique_prompt, parse_critique
     model=discover_groq_model(api_key,preferred)
-    response=requests.post(
+    response=post_groq_with_retries(
         "https://api.groq.com/openai/v1/chat/completions",
         headers={"Authorization":f"Bearer {api_key}","Content-Type":"application/json"},
         json={"model":model,"messages":[

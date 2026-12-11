@@ -89,6 +89,36 @@ class ProviderDiscoveryTests(unittest.TestCase):
                 )
         self.assertEqual(post.call_count, 3)
 
+    def test_groq_critique_retries_transient_status_and_transport(self):
+        transient = Mock(status_code=503)
+        success = Mock(status_code=200)
+        with patch(
+            "nur_generator.requests.post",
+            side_effect=[generator.requests.Timeout("read timed out"), transient, success],
+        ) as post, patch("nur_generator.time.sleep"):
+            result = generator.post_groq_with_retries(
+                "https://example.invalid/critique",
+                headers={},
+                json={},
+                timeout=90,
+            )
+        self.assertIs(result, success)
+        self.assertEqual(post.call_count, 3)
+
+    def test_groq_critique_stops_after_bounded_retries(self):
+        with patch(
+            "nur_generator.requests.post",
+            side_effect=generator.requests.ConnectionError("connection reset"),
+        ) as post, patch("nur_generator.time.sleep"):
+            with self.assertRaisesRegex(RuntimeError, "failed after 3 attempts"):
+                generator.post_groq_with_retries(
+                    "https://example.invalid/critique",
+                    headers={},
+                    json={},
+                    timeout=90,
+                )
+        self.assertEqual(post.call_count, 3)
+
     def test_groq_rejects_small_configured_editorial_model(self):
         r=Mock(); r.raise_for_status.return_value=None
         r.json.return_value={"data":[

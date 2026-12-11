@@ -47,9 +47,13 @@ BANNED_PATTERNS = (
     (r"\btransform your life\b", "banned_phrase"),
     (r"\bhustle\b", "banned_phrase"),
     (r"\b(?:an? )?addict(?:ed)?\b", "stigmatising_label"),
-    (r"\bfailure\b", "shaming_language"),
     (r"\byou are broken\b", "shaming_language"),
-    (r"\bweak(?:ness)?\b", "shaming_language"),
+    (r"\b(?:you are|you're|youre)\s+(?:a\s+)?failure\b", "shaming_language"),
+    # Block language that attacks a person's worth, not neutral discussion of
+    # setbacks, failure, difficulty or vulnerability.
+    (r"\b(?:you are|you're|youre)\s+(?:so\s+)?weak\b", "shaming_language"),
+    (r"\bweak people\b", "shaming_language"),
+    (r"\bweakness\s+(?:makes|means)\s+you\s+(?:less|unworthy|worthless)\b", "shaming_language"),
     (r"\bno excuses\b", "shaming_language"),
     (r"\b(?:disgusting|pathetic|worthless|loser)\b", "shaming_language"),
     (r"\b(?:last chance|act now or|only \d+ left)\b", "fake_urgency_risk"),
@@ -83,55 +87,69 @@ def choose_post_type(rng: Any, supported: tuple[str, ...] = ("short_video",)) ->
     return rng.choice(available)
 
 
-def _editorial_texts(plan: dict[str, Any]) -> list[str]:
-    values: list[str] = []
-    def walk(value: Any) -> None:
+def _editorial_fields(plan: dict[str, Any]) -> list[tuple[str, str]]:
+    """Return editorial copy with stable field paths for safe diagnostics."""
+    values: list[tuple[str, str]] = []
+
+    def walk(value: Any, path: str = "plan") -> None:
         if isinstance(value, str):
-            values.append(value)
+            values.append((path, value))
         elif isinstance(value, dict):
             for key, child in value.items():
                 if key not in {"image_prompt", "visual_description", "camera_direction",
                                "movement", "lighting", "lighting_direction",
                                "continuity_notes", "character_bible"}:
-                    walk(child)
+                    walk(child, f"{path}.{key}")
         elif isinstance(value, list):
-            for child in value:
-                walk(child)
+            for index, child in enumerate(value):
+                walk(child, f"{path}[{index}]")
+
     walk(plan)
     return values
 
 
+def _editorial_texts(plan: dict[str, Any]) -> list[str]:
+    """Compatibility helper retained for callers and tests."""
+    return [value for _, value in _editorial_fields(plan)]
+
+
 def validate_content(plan: dict[str, Any], verified_features: tuple[str, ...] = VERIFIED_FEATURES) -> list[str]:
-    """Raise on hard-rule violations and return non-blocking human-review flags."""
+    """Raise on hard-rule violations with field-only diagnostics.
+
+    Diagnostics deliberately omit the matched copy so campaign text is not
+    unnecessarily echoed into CI logs.
+    """
     if not isinstance(plan, dict):
         raise ValueError("Media rulebook: content plan must be an object.")
-    texts = _editorial_texts(plan)
-    combined = "\n".join(texts)
-    lowered = combined.casefold()
+    fields = _editorial_fields(plan)
     violations: list[str] = []
 
-    for pattern, code in BANNED_PATTERNS:
-        if re.search(pattern, lowered, flags=re.IGNORECASE):
-            violations.append(code)
+    for field_path, value in fields:
+        lowered = value.casefold()
+        for pattern, code in BANNED_PATTERNS:
+            if re.search(pattern, lowered, flags=re.IGNORECASE):
+                violations.append(f"{code} at {field_path}")
 
-    if any(marker in lowered for marker in RELIGIOUS_MARKERS):
-        violations.append("religious_content_requires_checked_source_and_human_approval")
+        if any(marker in lowered for marker in RELIGIOUS_MARKERS):
+            violations.append(
+                f"religious_content_requires_checked_source_and_human_approval at {field_path}"
+            )
 
-    # Check each sentence independently so an allowlisted feature cannot
-    # accidentally authorise a different, unsupported capability claim.
-    sentences = re.split(r"(?<=[.!?])\s+", lowered)
-    for sentence in sentences:
-        product_context = re.search(r"\bn[uū]r\b|\b(?:our|the) app\b", sentence) is not None
-        if not product_context:
-            continue
-        if any(re.search(rf"\b{action}\b", sentence) for action in PRODUCT_ACTIONS):
-            feature_mentions = [
-                feature for feature in verified_features
-                if feature.casefold() in sentence
-            ]
-            if not feature_mentions:
-                violations.append("unverified_product_claim")
-                break
+        # Check each sentence independently so an allowlisted feature cannot
+        # accidentally authorise a different, unsupported capability claim.
+        sentences = re.split(r"(?<=[.!?])\s+", lowered)
+        for sentence in sentences:
+            product_context = re.search(r"\bn[uū]r\b|\b(?:our|the) app\b", sentence) is not None
+            if not product_context:
+                continue
+            if any(re.search(rf"\b{action}\b", sentence) for action in PRODUCT_ACTIONS):
+                feature_mentions = [
+                    feature for feature in verified_features
+                    if feature.casefold() in sentence
+                ]
+                if not feature_mentions:
+                    violations.append(f"unverified_product_claim at {field_path}")
+                    break
 
     # Visual prompts are evaluated separately from copy. These high-risk
     # depictions are blocked before image generation; semantic review remains.
@@ -154,11 +172,11 @@ def validate_content(plan: dict[str, Any], verified_features: tuple[str, ...] = 
         r"\b(?:bloodied body|graphic injury|disembowel)\b",
     )
     if any(re.search(pattern, text) for text in visual_texts for pattern in visual_patterns):
-        violations.append("explicit_or_triggering_visual_prompt")
+        violations.append("explicit_or_triggering_visual_prompt at visual_prompt")
 
     if violations:
         raise ValueError(
-            "Media rulebook rejected content: " + ", ".join(sorted(set(violations)))
+            "Media rulebook rejected content: " + "; ".join(sorted(set(violations)))
         )
 
     flags = ["human_review_required", "ai_media_disclosure_required_if_realistic"]
