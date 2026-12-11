@@ -72,8 +72,6 @@ def build_combined_srt(tracks, transition_overlap: float = 0.35) -> str:
     output=[]
     for text, spoken_duration, segment_duration in tracks:
         raw=build_srt(text,spoken_duration)
-        for block in raw.strip().splitlines():
-            pass
         blocks=raw.strip().split("\n\n")
         for block in blocks:
             lines=block.splitlines()
