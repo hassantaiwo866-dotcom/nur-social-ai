@@ -136,12 +136,12 @@ def validate_content(plan: dict[str, Any], verified_features: tuple[str, ...] = 
 
         # Check each sentence independently so an allowlisted feature cannot
         # accidentally authorise a different, unsupported capability claim.
-        sentences = re.split(r"(?<=[.!?])\\s+", lowered)
+        sentences = re.split(r"(?<=[.!?])\s+", lowered)
         for sentence in sentences:
-            product_context = re.search(r"\\bn[uū]r\\b|\\b(?:our|the) app\\b", sentence) is not None
+            product_context = re.search(r"\bn[uū]r\b|\b(?:our|the) app\b", sentence) is not None
             if not product_context:
                 continue
-            if any(re.search(rf"\\b{action}\\b", sentence) for action in PRODUCT_ACTIONS):
+            if any(re.search(rf"\b{action}\b", sentence) for action in PRODUCT_ACTIONS):
                 feature_mentions = [
                     feature for feature in verified_features
                     if feature.casefold() in sentence
