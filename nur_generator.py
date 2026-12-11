@@ -33,6 +33,7 @@ from production_reliability import (
 )
 from scene_video_provider import generate_agnes_scene_clip
 from brand_tokens import PALETTE_HEX, WORDMARK, TAGLINE
+from media_rulebook import (choose_pillar, choose_post_type, validate_content, build_rulebook_metadata)
 
 
 ROOT = Path(__file__).resolve().parent
@@ -497,8 +498,10 @@ def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True,a
 
 def generate_editorial_plan(brand, history):
     """Gemini primary, Groq backup, then a local editorial fallback."""
-    pillar = random.choice(brand.get("pillars") or ["Digital Self-Control"])
+    selected_pillar = choose_pillar(random)
+    pillar = selected_pillar["label"]
     category = random.choice(VIDEO_CATEGORIES)
+    post_type = choose_post_type(random, supported=("short_video",))
     recent = ", ".join(history[-15:]) if history else "None"
     system_prompt = (
         "You are the editorial director for Nūr. Always spell the brand exactly as Nūr. "
@@ -587,6 +590,8 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         plan["graphic"]["subtext"] = enforce_wordmark(plan["graphic"]["subtext"])
         plan = repair_payoff_action(plan)
         validate_story_plan(plan)
+        validate_content(plan)
+        plan["rulebook"] = build_rulebook_metadata(selected_pillar, post_type)
         return plan
 
     def fallback_plan():
