@@ -175,6 +175,22 @@ class ProviderDiscoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "requires at least 24/30"):
                 run_second_model_critique({"video":{}}, author_provider="groq")
 
+    def test_valid_critic_rejection_is_not_overridden_by_other_provider(self):
+        import os
+        from unittest.mock import patch
+        from nur_generator import run_second_model_critique, EditorialCritiqueRejected
+        rejected = {"provider":"gemini","model":"critic","approved":False,
+                    "blocking_issues":["Unsupported product claim"],"suggestions":[],
+                    "criteria":{"hook":5,"message":5,"script":5,"visuals":5,
+                                "sound_and_captions":5,"payoff":5}}
+        with patch.dict(os.environ, {"GEMINI_API_KEY":"key","GROQ_API_KEY":"key"}, clear=False), \
+             patch("nur_generator.critique_with_gemini", return_value=rejected) as first, \
+             patch("nur_generator.critique_with_groq") as second:
+            with self.assertRaises(EditorialCritiqueRejected):
+                run_second_model_critique({"video":{}}, author_provider="groq")
+        first.assert_called_once()
+        second.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
