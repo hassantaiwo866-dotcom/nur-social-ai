@@ -169,7 +169,7 @@ class MediaQualityTests(unittest.TestCase):
             srt=Path(folder)/"captions.srt"
             output=Path(folder)/"captioned.mp4"
             video.write_bytes(b"source")
-            srt.write_text("1\\n00:00:00,000 --> 00:00:01,000\\nOne small step\\n",encoding="utf-8")
+            srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nOne small step\n",encoding="utf-8")
             def create_output(*args,**kwargs):
                 output.write_bytes(b"x"*60000)
                 return run.return_value
