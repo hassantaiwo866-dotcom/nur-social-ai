@@ -341,7 +341,7 @@ def render_editorial_poster(plan, destination, photo_path):
     canvas.save(destination, format="PNG", optimize=True)
     return Path(destination)
 
-def burn_subtitle_track(video_path, subtitle_path, destination, runner=subprocess.run):
+def burn_subtitle_track(video_path, subtitle_path, destination, runner=None):
     """Burn a UTF-8 SRT track into the final MP4 without re-encoding audio."""
     video_path=Path(video_path)
     subtitle_path=Path(subtitle_path)
@@ -351,6 +351,7 @@ def burn_subtitle_track(video_path, subtitle_path, destination, runner=subproces
     # FFmpeg's subtitles filter uses libass. Paths are escaped for filter syntax.
     escaped=str(subtitle_path.resolve()).replace("\\","/").replace(":","\\:").replace("'","\\'")
     style="FontName=DejaVu Sans,FontSize=42,PrimaryColour=&H00F5F0E1,OutlineColour=&H80000000,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=300"
+    runner = runner or subprocess.run
     result=runner([
         "ffmpeg","-y","-i",str(video_path),
         "-vf",f"subtitles='{escaped}':force_style='{style}'",
