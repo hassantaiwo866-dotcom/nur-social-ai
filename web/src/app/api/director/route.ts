@@ -23,7 +23,7 @@ export async function POST(request: Request) {
     const audience = cleanText(parsed.data.audience, 300);
     const generated = await generateJson(
       DIRECTOR_SYSTEM,
-      `Develop a production blueprint for this Nūr short film. Target duration: ${parsed.data.duration} seconds. Audience: ${audience}. Brief: ${brief}
+      `Develop a production blueprint for this Nūr short film. Target duration: ${parsed.data.duration} seconds. Keep total narration to 20–25 seconds so the short end card keeps the complete film within 20–30 seconds. Four scenes must share the time; do not make every scene 7 seconds by default. Audience: ${audience}. Brief: ${brief}
 Return exactly this JSON shape: {"title":"...","creative_concept":"...","audience_insight":"...","visual_language":"...","character_bible":"...","story_arc":"...","scenes":[{"scene_number":1,"beat":"HOOK / OPEN LOOP","duration_seconds":7,"narration":"...","on_screen_text":"...","visual_description":"...","image_prompt":"...","camera_direction":"...","movement":"...","lighting":"...","sound_design":"...","transition":"...","continuity_notes":"..."}, ...four scenes in canonical beat order]. Ensure total scene duration is close to the requested duration.`
     );
     const decoded: unknown = JSON.parse(generated.text);
