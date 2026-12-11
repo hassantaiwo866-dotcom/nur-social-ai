@@ -51,6 +51,7 @@ BANNED_PATTERNS = (
     (r"\byou are broken\b", "shaming_language"),
     (r"\bweak(?:ness)?\b", "shaming_language"),
     (r"\bno excuses\b", "shaming_language"),
+    (r"\b(?:disgusting|pathetic|worthless|loser)\b", "shaming_language"),
     (r"\b(?:last chance|act now or|only \d+ left)\b", "fake_urgency_risk"),
     (r"\bguaranteed? (?:results|change|recovery|cure)\b", "unsupported_guarantee"),
     (r"\b(?:cure|treat|therapy|clinically proven)\b", "medical_claim"),
