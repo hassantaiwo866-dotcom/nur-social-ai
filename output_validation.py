@@ -71,8 +71,8 @@ def validate_media_outputs(image_path, video_path, runner=subprocess.run):
 
     try:
         duration = float(metadata.get("format", {}).get("duration", 0))
-        if not math.isfinite(duration) or not 12 <= duration <= 60:
-            failures.append(f"Video duration is outside the expected 12–60 second range: {duration:.2f}s.")
+        if not math.isfinite(duration) or not 20 <= duration <= 30:
+            failures.append(f"Video duration is outside the rulebook 20–30 second range: {duration:.2f}s.")
     except (TypeError, ValueError, AttributeError):
         duration = 0.0
         failures.append("Video duration metadata is invalid.")
