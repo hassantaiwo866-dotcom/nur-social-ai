@@ -18,7 +18,8 @@ export default function CreativeDirector() {
   const [brief, setBrief] = useState("");
   const [audience, setAudience] = useState("Adults interested in focus, self-control and intentional growth");
   const [duration, setDuration] = useState("25");
-  const [blueprint, setBlueprint] = useState<Blueprint | null>(null);\n  const [authorProvider, setAuthorProvider] = useState<"gemini" | "groq" | "">("");
+  const [blueprint, setBlueprint] = useState<Blueprint | null>(null);
+  const [authorProvider, setAuthorProvider] = useState<"gemini" | "groq" | "">("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
@@ -32,7 +33,8 @@ export default function CreativeDirector() {
       const response = await fetch("/api/director", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brief, audience, duration }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Creative direction failed.");
-      setBlueprint(data.blueprint);\n      setAuthorProvider(data.provider === "Google Gemini" ? "gemini" : data.provider === "Groq" ? "groq" : "");
+      setBlueprint(data.blueprint);
+      setAuthorProvider(data.provider === "Google Gemini" ? "gemini" : data.provider === "Groq" ? "groq" : "");
     } catch (issue) {
       setError(issue instanceof Error ? issue.message : "Creative direction failed.");
     } finally { setBusy(false); }
