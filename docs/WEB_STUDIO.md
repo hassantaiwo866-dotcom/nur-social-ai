@@ -99,3 +99,11 @@ The GitHub Actions web CI installs dependencies, runs TypeScript checking and pe
 - The shame-language gate distinguishes degrading statements about a person's worth from neutral/supportive discussion of setbacks, failure and vulnerability. Direct insults and coercive phrases remain blocked.
 - The independent critic must still be a different configured provider from the author. Transient Gemini failures receive the existing bounded retry policy; if no eligible independent provider returns a valid critique, strict production fails closed with sanitized provider diagnostics. The author is never allowed to self-approve.
 - Regression tests cover supportive language, direct shaming and field-path diagnostics. These changes do not guarantee provider uptime or semantic moderation.
+
+
+## Editorial critique rejection diagnostics — 2026-12-11
+
+- When a valid independent critic rejects a plan, the production error now identifies the critic provider and model, total score, minimum criterion score, and all six criterion scores (hook, message, script, visuals, sound/captions and payoff).
+- Safe, bounded blocking issues and non-blocking suggestions are included to make the next editorial revision actionable. The full campaign plan and voiceover are not dumped into the error.
+- The 24/30 threshold, minimum 3/5 per criterion, different-provider requirement and authoritative critic rejection behavior are unchanged. Diagnostics do not automatically rewrite, resubmit or approve a rejected plan.
+- Regression tests cover low-score breakdowns, hard-rule rejection details and omission of campaign copy from error messages.
