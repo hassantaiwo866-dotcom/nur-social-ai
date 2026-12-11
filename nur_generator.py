@@ -33,7 +33,9 @@ from production_reliability import (
 )
 from scene_video_provider import generate_agnes_scene_clip
 from brand_tokens import PALETTE_HEX, WORDMARK, TAGLINE
-from media_rulebook import (choose_pillar, choose_post_type, validate_content, build_rulebook_metadata)\nfrom editorial_critique import parse_critique
+from media_rulebook import (choose_pillar, choose_post_type, validate_content, build_rulebook_metadata)
+from timed_captions import write_srt, _timestamp as _srt_timestamp
+from media_quality import burn_subtitle_track\nfrom editorial_critique import parse_critique
 
 
 ROOT = Path(__file__).resolve().parent
@@ -1197,6 +1199,7 @@ async def run_pipeline():
         save_run_manifest(manifest_path, run_manifest)
 
         segments = []
+        caption_segments = []
         for index, scene in enumerate(
             plan["video"]["scenes"]
         ):
@@ -1244,7 +1247,11 @@ async def run_pipeline():
 
             audio = temp / f"voice_{index}.mp3"
             await make_voiceover(scene["voiceover"], audio)
-            duration = probe_duration(audio) + 0.6
+            voice_duration = probe_duration(audio)
+            duration = voice_duration + 0.6
+            caption_file = temp / f"scene_{index}.srt"
+            write_srt(scene["voiceover"], voice_duration, caption_file)
+            caption_segments.append(caption_file)
             segment = temp / f"segment_{index}.mp4"
             agnes_clip = None
 
@@ -1318,6 +1325,33 @@ async def run_pipeline():
         print("6. Joining scenes with restrained crossfades...")
         video_path = OUTPUT / "nur_reel.mp4"
         join_video_segments(segments, video_path, transitions=[scene.get("transition", "fade") for scene in plan["video"]["scenes"]] + ["fade"])
+
+        # Scene-level subtitle timings are proportionally allocated from each
+        # recorded narration duration; human review must verify sync and pronunciation.
+        combined_srt = temp / "captions.srt"
+        cursor = 0.0
+        caption_index = 1
+        with combined_srt.open("w", encoding="utf-8") as caption_output:
+            for index, (scene, caption_file) in enumerate(zip(plan["video"]["scenes"], caption_segments)):
+                scene_duration = probe_duration(temp / f"voice_{index}.mp3") + 0.6
+                raw_srt = caption_file.read_text(encoding="utf-8").strip()
+                for block in raw_srt.split("\\n\\n"):
+                    lines = block.splitlines()
+                    if len(lines) < 3 or " --> " not in lines[1]:
+                        continue
+                    start_text, end_text = lines[1].split(" --> ", 1)
+                    def _seconds(value):
+                        hh, mm, rest = value.split(":")
+                        ss, ms = rest.split(",")
+                        return int(hh)*3600 + int(mm)*60 + int(ss) + int(ms)/1000
+                    start = cursor + _seconds(start_text)
+                    end = cursor + _seconds(end_text)
+                    caption_output.write(f"{caption_index}\\n{_srt_timestamp(start)} --> {_srt_timestamp(end)}\\n" + "\\n".join(lines[2:]) + "\\n\\n")
+                    caption_index += 1
+                cursor += scene_duration - 0.35
+        captioned_video = OUTPUT / "nur_reel_captioned.mp4"
+        burn_subtitle_track(video_path, combined_srt, captioned_video)
+        captioned_video.replace(video_path)
 
         update_stage(run_manifest, "video_join", "completed")
         run_manifest["outputs"]["image"] = str(image_path)
