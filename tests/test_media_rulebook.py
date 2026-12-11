@@ -28,7 +28,7 @@ class MediaRulebookTests(unittest.TestCase):
         self.assertEqual(result["audience_assumption"], "adults_18_35")
 
     def test_shaming_and_guarantee_language_is_blocked(self):
-        for phrase in ("You are broken", "Guaranteed recovery", "No excuses"):
+        for phrase in ("You are broken", "You are a failure", "Guaranteed recovery", "No excuses"):
             with self.subTest(phrase=phrase):
                 with self.assertRaisesRegex(ValueError, "Media rulebook rejected"):
                     validate_content({"video": {"title": phrase}})
