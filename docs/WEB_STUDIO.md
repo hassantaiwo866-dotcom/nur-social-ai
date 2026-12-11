@@ -91,3 +91,11 @@ The GitHub Actions web CI installs dependencies, runs TypeScript checking and pe
 - Groq model discovery now retains the full API model ID. Do not strip the organisation prefix from IDs such as `openai/gpt-oss-120b`; Groq requires the exact identifier in chat-completion requests.
 - Gemini retries transient HTTP responses and transport exceptions (timeouts and connection errors) within a strict three-attempt limit before moving to Groq.
 - These changes improve provider failover only. They do not guarantee either provider is available, and strict AI media mode still stops if all configured providers fail.
+
+
+## Rulebook diagnostics and independent-critic availability — 2026-12-11
+
+- Rulebook rejections now identify the affected content field and policy category without printing the matched copy into CI logs.
+- The shame-language gate distinguishes degrading statements about a person's worth from neutral/supportive discussion of setbacks, failure and vulnerability. Direct insults and coercive phrases remain blocked.
+- The independent critic must still be a different configured provider from the author. Transient Gemini failures receive the existing bounded retry policy; if no eligible independent provider returns a valid critique, strict production fails closed with sanitized provider diagnostics. The author is never allowed to self-approve.
+- Regression tests cover supportive language, direct shaming and field-path diagnostics. These changes do not guarantee provider uptime or semantic moderation.
