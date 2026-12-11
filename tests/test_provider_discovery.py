@@ -154,6 +154,26 @@ class ProviderDiscoveryTests(unittest.TestCase):
         self.assertFalse(generator._commons_license_allowed("CC BY-NC 4.0","https://creativecommons.org/licenses/by-nc/4.0/"))
         self.assertFalse(generator._commons_license_allowed("CC BY-ND 4.0","https://creativecommons.org/licenses/by-nd/4.0/"))
         self.assertFalse(generator._commons_license_allowed("CC BY 4.0",""))
+    def test_parse_critique_rejects_invalid_score_range(self):
+        from editorial_critique import parse_critique
+        payload = {"approved": True, "blocking_issues": [], "suggestions": [],
+                   "criteria": {"hook": 6, "message": 4, "script": 4, "visuals": 4,
+                                "sound_and_captions": 4, "payoff": 4}}
+        import json
+        with self.assertRaisesRegex(ValueError, "hook score"):
+            parse_critique(json.dumps(payload))
+
+    def test_second_model_critique_requires_threshold(self):
+        from unittest.mock import patch
+        from nur_generator import run_second_model_critique
+        import os
+        result = {"provider":"groq","model":"critic","approved":True,
+                  "blocking_issues":[],"suggestions":[],
+                  "criteria":{"hook":4,"message":4,"script":4,"visuals":4,"sound_and_captions":3,"payoff":3}}
+        with patch.dict(os.environ, {"GEMINI_API_KEY":"key","NUR_STRICT_AI_MEDIA":"true"}, clear=False), \
+             patch("nur_generator.critique_with_gemini", return_value=result):
+            with self.assertRaisesRegex(RuntimeError, "requires at least 24/30"):
+                run_second_model_critique({"video":{}}, author_provider="groq")
 
 
 if __name__ == "__main__":
