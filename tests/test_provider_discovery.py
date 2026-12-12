@@ -205,6 +205,57 @@ class ProviderDiscoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "requires at least 24/30"):
                 run_second_model_critique({"video":{}}, author_provider="groq")
 
+    def test_low_critique_score_reports_provider_model_and_each_criterion(self):
+        import os
+        from unittest.mock import patch
+        from nur_generator import run_second_model_critique, EditorialCritiqueRejected
+        result = {
+            "provider": "gemini",
+            "model": "gemini-test-model",
+            "approved": True,
+            "blocking_issues": [],
+            "suggestions": ["Strengthen the opening hook."],
+            "criteria": {
+                "hook": 2, "message": 4, "script": 4,
+                "visuals": 3, "sound_and_captions": 3, "payoff": 4,
+            },
+        }
+        with patch.dict(os.environ, {"GEMINI_API_KEY":"key","NUR_STRICT_AI_MEDIA":"true"}, clear=False), \
+             patch("nur_generator.critique_with_gemini", return_value=result):
+            with self.assertRaises(EditorialCritiqueRejected) as raised:
+                run_second_model_critique({"caption_video":"PRIVATE CAMPAIGN COPY"}, author_provider="groq")
+        message = str(raised.exception)
+        for expected in (
+            "provider=gemini", "model=gemini-test-model", "score=20/30",
+            "minimum_criterion=2/5", "hook=2/5", "message=4/5",
+            "suggestions=[Strengthen the opening hook.]",
+            "requires at least 24/30",
+        ):
+            self.assertIn(expected, message)
+        self.assertNotIn("PRIVATE CAMPAIGN COPY", message)
+
+    def test_critic_hard_rejection_includes_safe_issue_and_score_breakdown(self):
+        import os
+        from unittest.mock import patch
+        from nur_generator import run_second_model_critique, EditorialCritiqueRejected
+        result = {
+            "provider": "gemini", "model": "gemini-test-model",
+            "approved": False,
+            "blocking_issues": ["Unsupported Nūr feature claim."],
+            "suggestions": ["Use a verified capability only."],
+            "criteria": {key: 5 for key in (
+                "hook", "message", "script", "visuals", "sound_and_captions", "payoff"
+            )},
+        }
+        with patch.dict(os.environ, {"GEMINI_API_KEY":"key","NUR_STRICT_AI_MEDIA":"true"}, clear=False), \
+             patch("nur_generator.critique_with_gemini", return_value=result):
+            with self.assertRaises(EditorialCritiqueRejected) as raised:
+                run_second_model_critique({"video":{}}, author_provider="groq")
+        message = str(raised.exception)
+        self.assertIn("critic_decision=not_approved", message)
+        self.assertIn("Unsupported Nūr feature claim.", message)
+        self.assertIn("score=30/30", message)
+
     def test_valid_critic_rejection_is_not_overridden_by_other_provider(self):
         import os
         from unittest.mock import patch
