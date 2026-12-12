@@ -220,7 +220,7 @@ class ProviderDiscoveryTests(unittest.TestCase):
                 "visuals": 3, "sound_and_captions": 3, "payoff": 4,
             },
         }
-        with patch.dict(os.environ, {"GEMINI_API_KEY":"key","NUR_STRICT_AI_MEDIA":"true"}, clear=False), \\
+        with patch.dict(os.environ, {"GEMINI_API_KEY":"key","NUR_STRICT_AI_MEDIA":"true"}, clear=False), \
              patch("nur_generator.critique_with_gemini", return_value=result):
             with self.assertRaises(EditorialCritiqueRejected) as raised:
                 run_second_model_critique({"caption_video":"PRIVATE CAMPAIGN COPY"}, author_provider="groq")
@@ -247,7 +247,7 @@ class ProviderDiscoveryTests(unittest.TestCase):
                 "hook", "message", "script", "visuals", "sound_and_captions", "payoff"
             )},
         }
-        with patch.dict(os.environ, {"GEMINI_API_KEY":"key","NUR_STRICT_AI_MEDIA":"true"}, clear=False), \\
+        with patch.dict(os.environ, {"GEMINI_API_KEY":"key","NUR_STRICT_AI_MEDIA":"true"}, clear=False), \
              patch("nur_generator.critique_with_gemini", return_value=result):
             with self.assertRaises(EditorialCritiqueRejected) as raised:
                 run_second_model_critique({"video":{}}, author_provider="groq")
