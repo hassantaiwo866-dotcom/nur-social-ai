@@ -5,6 +5,7 @@ Every cue contains 3–7 words where possible and must be checked against audio.
 """
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -63,15 +64,76 @@ def write_srt(text: str, duration: float, destination: str | Path) -> Path:
     path.write_text(build_srt(text,duration),encoding="utf-8")
     return path
 
-def build_combined_srt(tracks, transition_overlap: float = 0.35) -> str:
-    """Combine (text, spoken_duration, segment_duration) tracks on the joined timeline."""
+def write_combined_srt(
+    tracks, destination: str | Path
+) -> Path:
+    """Write the single combined scene/end-card caption track as UTF-8 SRT."""
+    path = Path(destination)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        build_combined_srt(tracks),
+        encoding="utf-8",
+    )
+    return path
+
+
+def build_production_caption_tracks(
+    scenes, spoken_durations, end_card_text: str,
+    end_card_spoken_duration: float, end_card_segment_duration: float,
+    segment_padding: float = 0.6, transition_duration: float = 0.35,
+):
+    """Build ordered scene and end-card caption tracks from measured audio.
+
+    The renderer concatenates audio sequentially. Segment padding extends the
+    video scene after narration ends, but does not shift the next audio track.
+    """
+    if len(scenes) != len(spoken_durations):
+        raise ValueError("Every scene must have one measured narration duration.")
+    tracks = []
+    padding = float(segment_padding)
+    transition = float(transition_duration)
+    if not math.isfinite(padding) or not math.isfinite(transition):
+        raise ValueError("Scene padding and transition duration must be finite.")
+    padding_after_transition = padding - transition
+    if padding_after_transition < 0:
+        raise ValueError("Scene padding must be at least as long as the transition.")
+    for scene, spoken_duration in zip(scenes, spoken_durations):
+        text = str(scene.get("voiceover") or "").strip()
+        spoken = float(spoken_duration)
+        if not text or not math.isfinite(spoken) or spoken <= 0:
+            raise ValueError("Every scene requires narration and a finite positive audio duration.")
+        tracks.append((text, spoken, spoken + padding_after_transition))
+    end_text = str(end_card_text or "").strip()
+    end_spoken = float(end_card_spoken_duration)
+    end_segment = float(end_card_segment_duration)
+    if (
+        not end_text
+        or not math.isfinite(end_spoken)
+        or not math.isfinite(end_segment)
+        or end_spoken <= 0
+        or end_segment < end_spoken
+    ):
+        raise ValueError("The end card requires narration and finite valid segment durations.")
+    tracks.append((end_text, end_spoken, end_segment))
+    return tracks
+
+
+def build_combined_srt(tracks) -> str:
+    """Combine captions on the sequential audio timeline.
+
+    Track durations must already account for video transition trims. The
+    renderer concatenates the trimmed audio segments sequentially.
+    """
     if not tracks:
         raise ValueError("At least one caption track is required.")
     cursor=0.0
     counter=1
     output=[]
     for text, spoken_duration, segment_duration in tracks:
-        raw=build_srt(text,spoken_duration)
+        segment_length = float(segment_duration)
+        if not math.isfinite(segment_length) or segment_length <= 0:
+            raise ValueError("Caption track segment duration must be finite and positive.")
+        raw = build_srt(text, spoken_duration)
         blocks=raw.strip().split("\n\n")
         for block in blocks:
             lines=block.splitlines()
@@ -89,6 +151,6 @@ def build_combined_srt(tracks, transition_overlap: float = 0.35) -> str:
                 + "\n".join(lines[2:])
             )
             counter+=1
-        cursor+=max(0.01,float(segment_duration)-float(transition_overlap))
+        cursor += segment_length
     return "\n\n".join(output)+"\n"
 

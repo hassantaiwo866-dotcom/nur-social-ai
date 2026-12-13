@@ -53,3 +53,12 @@ Deterministic tests cover stage updates, failure recording, and atomic file repl
 - Retry Gemini transient HTTP failures and transport-level timeouts/connection errors, bounded to three total attempts before failover.
 - Regression tests mock the provider responses and verify exact model-ID preservation, timeout retry, and the retry ceiling. They do not make live provider calls.
 - Strict AI mode remains fail-closed when no provider returns a valid editorial plan.
+
+## Caption and render timeline correction — 2026-12-13
+
+- Removed the unused per-scene SRT write calls from the production loop. The pipeline now writes one UTF-8 combined SRT for all four scene narrations and the closing-card narration.
+- Added a production caption-track builder that validates scene/audio counts, narration text, finite positive durations, end-card duration, and the available post-transition padding.
+- Centralised the 0.35-second visual transition duration. Four story scenes plus one end card now receive exactly four visual joins; no unused fifth transition is passed.
+- Video transitions shorten the picture by one transition per join. The audio join now trims only the equivalent trailing padded silence from the four preceding scene segments and preserves the full closing-card segment. Caption offsets use those same post-transition audio segment durations.
+- Added regression tests for combined SRT writing, the complete five-track story, invalid timing inputs, production-path usage, four transitions, and audio/video duration alignment.
+- Automated tests and CI verify mechanics only. A fresh private render and human inspection remain required before claiming end-to-end production readiness.

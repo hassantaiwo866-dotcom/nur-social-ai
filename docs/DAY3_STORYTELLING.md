@@ -34,3 +34,10 @@ Prompt and local validation enforce story structure and scene direction. Unit te
 - Every scene carries separate foreground sound-effect and ambient-sound directions. Missing or explicit `none` audio directions fail structural validation.
 - The independent editorial critic receives character identity, character direction, camera/movement, foreground sound and ambient sound fields, and is instructed to inspect continuity and audio completeness.
 - These checks reduce avoidable prompt contradictions but do not prove image-level identity continuity or final audio quality. Visual/audio human review remains mandatory.
+
+## Caption and scene-join timeline correction
+
+- The production renderer uses one combined proportional-timing SRT for the four story narrations and closing-card narration; it no longer writes unused per-scene SRT files.
+- The video renderer uses four transitions for the five rendered segments. The shared transition duration is 0.35 seconds.
+- The four story segments have 0.6 seconds of trailing padding; the visual join consumes 0.35 seconds of that padding. Audio narration remains sequential and is not cut. The end card retains its full segment duration.
+- Caption offsets follow the same effective audio segment durations. Timing remains proportional to word count, not speech-recognition alignment, and must be checked against the rendered audio.

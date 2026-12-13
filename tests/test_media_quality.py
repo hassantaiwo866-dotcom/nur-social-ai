@@ -91,6 +91,10 @@ class MediaQualityTests(unittest.TestCase):
         self.assertIn("concat=n=3:v=0:a=1", filter_graph)
         self.assertIn("loudnorm=I=-16:TP=-1.5:LRA=11", filter_graph)
         self.assertIn("offset=3.650", filter_graph)
+        self.assertIn("[0:a]atrim=duration=3.650", filter_graph)
+        self.assertIn("[1:a]atrim=duration=4.650", filter_graph)
+        self.assertIn("[2:a]atrim=duration=6.000", filter_graph)
+        self.assertEqual(filter_graph.count("xfade="), 2)
 
     def test_motion_accent_filter_uses_emerald_and_alternates(self):
         from nur_generator import motion_accent_filter
@@ -294,3 +298,44 @@ class AnimatedBrandAccentTests(unittest.TestCase):
         self.assertIn("min(t/0.250,1)", short)
         self.assertIn("min(t/4.000,1)", long)
         self.assertIn("min(t/4.000,1)", invalid)
+
+
+class VideoAudioTimelineTests(unittest.TestCase):
+    @patch("media_quality._duration", side_effect=[4.0, 5.0, 6.0, 7.0, 3.0])
+    @patch("media_quality.subprocess.run")
+    def test_four_scene_joins_use_exactly_four_transitions(self, run, duration):
+        from media_quality import join_video_segments, VIDEO_TRANSITION_DURATION
+        run.return_value.returncode = 0
+        with tempfile.TemporaryDirectory() as folder:
+            paths = []
+            for index in range(5):
+                path = Path(folder) / f"segment_{index}.mp4"
+                path.write_bytes(b"placeholder")
+                paths.append(path)
+            join_video_segments(
+                paths,
+                Path(folder) / "joined.mp4",
+                transition=VIDEO_TRANSITION_DURATION,
+                transitions=["fade", "wipeleft", "fade", "smoothright"],
+            )
+        graph = run.call_args.args[0][run.call_args.args[0].index("-filter_complex") + 1]
+        self.assertEqual(graph.count("xfade="), 4)
+        self.assertEqual(graph.count("atrim=duration="), 5)
+        self.assertIn("[4:a]atrim=duration=3.000", graph)
+        self.assertNotIn("[4:a]atrim=duration=2.650", graph)
+
+    @patch("media_quality._duration", side_effect=[4.0, 5.0])
+    @patch("media_quality.subprocess.run")
+    def test_transition_trim_does_not_truncate_narration_segments(self, run, duration):
+        from media_quality import join_video_segments
+        run.return_value.returncode = 0
+        with tempfile.TemporaryDirectory() as folder:
+            paths = []
+            for name in ("first.mp4", "last.mp4"):
+                path = Path(folder) / name
+                path.write_bytes(b"placeholder")
+                paths.append(path)
+            join_video_segments(paths, Path(folder) / "joined.mp4")
+        graph = run.call_args.args[0][run.call_args.args[0].index("-filter_complex") + 1]
+        self.assertIn("[0:a]atrim=duration=3.650", graph)
+        self.assertIn("[1:a]atrim=duration=5.000", graph)

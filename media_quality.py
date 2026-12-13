@@ -15,6 +15,7 @@ HEIGHT = 1920
 FOREST = PRIMARY_EMERALD
 IVORY = WARM_IVORY
 GOLD = MUTED_GOLD
+VIDEO_TRANSITION_DURATION = 0.35
 
 
 def _font(size, serif=False, bold=False):
@@ -207,7 +208,7 @@ def voice_audio_filter(duration):
     )
 
 
-def join_video_segments(segments, destination, transition=0.35, transitions=None):
+def join_video_segments(segments, destination, transition=VIDEO_TRANSITION_DURATION, transitions=None):
     """Join scenes with video transitions while keeping spoken narration sequential."""
     segments = [Path(item) for item in segments]
     if len(segments) < 2:
@@ -240,12 +241,25 @@ def join_video_segments(segments, destination, transition=0.35, transitions=None
         video_label = next_video
         elapsed += durations[index] - transition
 
-    final_duration = sum(durations) - transition * (len(segments) - 1)
-    audio_inputs = "".join(f"[{index}:a]" for index in range(len(segments)))
+    # Video crossfades shorten the joined picture by one transition per join.
+    # Trim only the equivalent silent tail from each padded audio segment before
+    # concatenation. This keeps every narration intact, preserves sequential
+    # speech, and makes the audio and video timelines exactly the same length.
+    audio_inputs = []
+    for index, duration in enumerate(durations):
+        # Every scene segment has transition-sized trailing silence available
+        # for the visual overlap. The final end card has no following join, so
+        # retain its full audio duration.
+        audio_duration = duration - transition if index < len(durations) - 1 else duration
+        audio_label = f"[a{index}]"
+        filters.append(
+            f"[{index}:a]atrim=duration={audio_duration:.3f},"
+            f"asetpts=PTS-STARTPTS{audio_label}"
+        )
+        audio_inputs.append(audio_label)
     audio_filter = (
-        f"{audio_inputs}concat=n={len(segments)}:v=0:a=1[voice];"
-        f"[voice]atrim=duration={final_duration:.3f},asetpts=PTS-STARTPTS,"
-        "loudnorm=I=-16:TP=-1.5:LRA=11[audio]"
+        f"{''.join(audio_inputs)}concat=n={len(segments)}:v=0:a=1[voice];"
+        "[voice]loudnorm=I=-16:TP=-1.5:LRA=11[audio]"
     )
     filters.append(audio_filter)
     command.extend([
