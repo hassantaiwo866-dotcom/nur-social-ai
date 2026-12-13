@@ -77,8 +77,9 @@ def write_combined_srt(
 
 
 def build_production_caption_tracks(
-    scenes, spoken_durations, end_card_text: str, end_card_duration: float,
-    segment_padding: float = 0.6,
+    scenes, spoken_durations, end_card_text: str,
+    end_card_spoken_duration: float, end_card_segment_duration: float,
+    segment_padding: float = 0.6, transition_duration: float = 0.35,
 ):
     """Build ordered scene and end-card caption tracks from measured audio.
 
@@ -88,17 +89,21 @@ def build_production_caption_tracks(
     if len(scenes) != len(spoken_durations):
         raise ValueError("Every scene must have one measured narration duration.")
     tracks = []
+    padding_after_transition = float(segment_padding) - float(transition_duration)
+    if padding_after_transition < 0:
+        raise ValueError("Scene padding must be at least as long as the transition.")
     for scene, spoken_duration in zip(scenes, spoken_durations):
         text = str(scene.get("voiceover") or "").strip()
         spoken = float(spoken_duration)
         if not text or spoken <= 0:
             raise ValueError("Every scene requires narration and a positive audio duration.")
-        tracks.append((text, spoken, spoken + float(segment_padding)))
+        tracks.append((text, spoken, spoken + padding_after_transition))
     end_text = str(end_card_text or "").strip()
-    end_duration = float(end_card_duration)
-    if not end_text or end_duration <= 0:
-        raise ValueError("The end card requires narration and a positive audio duration.")
-    tracks.append((end_text, end_duration, end_duration))
+    end_spoken = float(end_card_spoken_duration)
+    end_segment = float(end_card_segment_duration)
+    if not end_text or end_spoken <= 0 or end_segment < end_spoken:
+        raise ValueError("The end card requires narration and a valid segment duration.")
+    tracks.append((end_text, end_spoken, end_segment))
     return tracks
 
 
