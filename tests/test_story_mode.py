@@ -6,7 +6,6 @@ from story_mode import (
     apply_original_story_policy,
     find_character_identity_conflict,
     normalize_character_wardrobe_prompt,
-    normalize_character_wardrobe_prompt,
 )
 
 
@@ -71,19 +70,6 @@ class OriginalStoryPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conflicting character identity"):
             apply_original_story_policy(video)
 
-    def test_conflicting_wardrobe_phrase_is_normalized(self):
-        prompt = "The lead wears a navy-blue linen shirt while writing at a desk."
-        normalized = normalize_character_wardrobe_prompt(prompt)
-        self.assertNotIn("navy-blue linen shirt", normalized)
-        self.assertIn("wearing the established canonical outfit", normalized)
-
-    def test_original_story_policy_removes_wardrobe_variants_before_canonical_identity(self):
-        video = self.make_video()
-        video["scenes"][1]["image_prompt"] = "The lead wears a navy-blue linen shirt and puts his phone away."
-        result = apply_original_story_policy(video)
-        prompt = result["scenes"][1]["image_prompt"]
-        self.assertNotIn("navy-blue linen shirt", prompt)
-        self.assertIn(CHARACTER_DESCRIPTION, prompt)
     def test_conflicting_wardrobe_phrase_is_normalized(self):
         prompt = "The lead wears a navy-blue linen shirt while writing at a desk."
         normalized = normalize_character_wardrobe_prompt(prompt)
