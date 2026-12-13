@@ -247,7 +247,10 @@ def join_video_segments(segments, destination, transition=VIDEO_TRANSITION_DURAT
     # speech, and makes the audio and video timelines exactly the same length.
     audio_inputs = []
     for index, duration in enumerate(durations):
-        audio_duration = duration - transition
+        # Every scene segment has transition-sized trailing silence available
+        # for the visual overlap. The final end card has no following join, so
+        # retain its full audio duration.
+        audio_duration = duration - transition if index < len(durations) - 1 else duration
         audio_label = f"[a{index}]"
         filters.append(
             f"[{index}:a]atrim=duration={audio_duration:.3f},"
