@@ -1398,6 +1398,8 @@ async def run_pipeline():
             scene_audio_durations,
             "Nūr. Build the person you want to become.",
             probe_duration(end_audio),
+            end_duration,
+            transition_duration=VIDEO_TRANSITION_DURATION,
         )
         combined_srt = write_combined_srt(
             caption_tracks,
