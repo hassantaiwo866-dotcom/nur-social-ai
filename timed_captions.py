@@ -5,6 +5,7 @@ Every cue contains 3–7 words where possible and must be checked against audio.
 """
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -89,20 +90,30 @@ def build_production_caption_tracks(
     if len(scenes) != len(spoken_durations):
         raise ValueError("Every scene must have one measured narration duration.")
     tracks = []
-    padding_after_transition = float(segment_padding) - float(transition_duration)
+    padding = float(segment_padding)
+    transition = float(transition_duration)
+    if not math.isfinite(padding) or not math.isfinite(transition):
+        raise ValueError("Scene padding and transition duration must be finite.")
+    padding_after_transition = padding - transition
     if padding_after_transition < 0:
         raise ValueError("Scene padding must be at least as long as the transition.")
     for scene, spoken_duration in zip(scenes, spoken_durations):
         text = str(scene.get("voiceover") or "").strip()
         spoken = float(spoken_duration)
-        if not text or spoken <= 0:
-            raise ValueError("Every scene requires narration and a positive audio duration.")
+        if not text or not math.isfinite(spoken) or spoken <= 0:
+            raise ValueError("Every scene requires narration and a finite positive audio duration.")
         tracks.append((text, spoken, spoken + padding_after_transition))
     end_text = str(end_card_text or "").strip()
     end_spoken = float(end_card_spoken_duration)
     end_segment = float(end_card_segment_duration)
-    if not end_text or end_spoken <= 0 or end_segment < end_spoken:
-        raise ValueError("The end card requires narration and a valid segment duration.")
+    if (
+        not end_text
+        or not math.isfinite(end_spoken)
+        or not math.isfinite(end_segment)
+        or end_spoken <= 0
+        or end_segment < end_spoken
+    ):
+        raise ValueError("The end card requires narration and finite valid segment durations.")
     tracks.append((end_text, end_spoken, end_segment))
     return tracks
 
@@ -119,7 +130,10 @@ def build_combined_srt(tracks) -> str:
     counter=1
     output=[]
     for text, spoken_duration, segment_duration in tracks:
-        raw=build_srt(text,spoken_duration)
+        segment_length = float(segment_duration)
+        if not math.isfinite(segment_length) or segment_length <= 0:
+            raise ValueError("Caption track segment duration must be finite and positive.")
+        raw = build_srt(text, spoken_duration)
         blocks=raw.strip().split("\n\n")
         for block in blocks:
             lines=block.splitlines()
@@ -137,6 +151,6 @@ def build_combined_srt(tracks) -> str:
                 + "\n".join(lines[2:])
             )
             counter+=1
-        cursor += max(0.01, float(segment_duration))
+        cursor += segment_length
     return "\n\n".join(output)+"\n"
 
