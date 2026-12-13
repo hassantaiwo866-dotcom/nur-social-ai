@@ -15,6 +15,7 @@ HEIGHT = 1920
 FOREST = PRIMARY_EMERALD
 IVORY = WARM_IVORY
 GOLD = MUTED_GOLD
+VIDEO_TRANSITION_DURATION = 0.35
 
 
 def _font(size, serif=False, bold=False):
@@ -207,7 +208,7 @@ def voice_audio_filter(duration):
     )
 
 
-def join_video_segments(segments, destination, transition=0.35, transitions=None):
+def join_video_segments(segments, destination, transition=VIDEO_TRANSITION_DURATION, transitions=None):
     """Join scenes with video transitions while keeping spoken narration sequential."""
     segments = [Path(item) for item in segments]
     if len(segments) < 2:
