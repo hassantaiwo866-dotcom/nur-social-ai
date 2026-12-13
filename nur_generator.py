@@ -1404,7 +1404,6 @@ async def run_pipeline():
         combined_srt = write_combined_srt(
             caption_tracks,
             temp / "captions.srt",
-            transition_overlap=VIDEO_TRANSITION_DURATION,
         )
         captioned_video = OUTPUT / "nur_reel_captioned.mp4"
         burn_subtitle_track(video_path, combined_srt, captioned_video)
