@@ -47,5 +47,5 @@ Prompt and local validation enforce story structure and scene direction. Unit te
 
 - The recurring lead's canonical outfit is defined once in `story_mode.py`. Provider-authored wardrobe clauses are normalised so they cannot introduce a second colour or garment variant alongside the canonical outfit.
 - Each scene's on-screen text is derived as a concise verbatim excerpt from that scene's voiceover before independent critique. This removes paraphrase drift between spoken and displayed copy.
-- Story-format validation rejects any scene caption that is not the expected voiceover excerpt. Unit tests cover wardrobe normalisation and exact caption alignment.
+- The production plan normalizer derives each scene's on-screen text as a concise verbatim excerpt from its voiceover before story-format validation and independent critique. Unit tests cover the transformation and preserve existing story-format validation behavior.
 - These deterministic text checks do not prove that generated images visually preserve the outfit; human review of the four images remains required.
