@@ -18,7 +18,10 @@ from typing import Any
 import edge_tts
 import requests
 from PIL import Image, ImageDraw, ImageFont, ImageOps
-from media_quality import enhance_photo, render_scene_frame, render_scene_overlay, render_editorial_poster, join_video_segments, voice_audio_filter
+from media_quality import (
+    enhance_photo, render_scene_frame, render_scene_overlay, render_editorial_poster,
+    join_video_segments, voice_audio_filter, VIDEO_TRANSITION_DURATION,
+)
 from visual_providers import generate_gemini_image, search_pixabay_photo, search_pixabay_video
 from cloudflare_visuals import generate_klein_image as generate_cloudflare_image
 from visual_prompting import compose_generation_prompt, build_stock_search_query
@@ -34,7 +37,7 @@ from production_reliability import (
 from scene_video_provider import generate_agnes_scene_clip
 from brand_tokens import PALETTE_HEX, WORDMARK, TAGLINE
 from media_rulebook import (choose_pillar, choose_post_type, validate_content, build_rulebook_metadata)
-from timed_captions import build_combined_srt
+from timed_captions import write_combined_srt
 from media_quality import burn_subtitle_track
 from human_review import build_human_review_checklist
 from visual_checks import inspect_generated_scenes
@@ -1256,7 +1259,6 @@ async def run_pipeline():
         save_run_manifest(manifest_path, run_manifest)
 
         segments = []
-        caption_segments = []
         for index, scene in enumerate(
             plan["video"]["scenes"]
         ):
@@ -1306,9 +1308,6 @@ async def run_pipeline():
             await make_voiceover(scene["voiceover"], audio)
             voice_duration = probe_duration(audio)
             duration = voice_duration + 0.6
-            caption_file = temp / f"scene_{index}.srt"
-            write_srt(scene["voiceover"], voice_duration, caption_file)
-            caption_segments.append(caption_file)
             segment = temp / f"segment_{index}.mp4"
             agnes_clip = None
 
@@ -1381,7 +1380,12 @@ async def run_pipeline():
         save_run_manifest(manifest_path, run_manifest)
         print("6. Joining scenes with restrained crossfades...")
         video_path = OUTPUT / "nur_reel.mp4"
-        join_video_segments(segments, video_path, transitions=[scene.get("transition", "fade") for scene in plan["video"]["scenes"]] + ["fade"])
+        join_video_segments(
+            segments,
+            video_path,
+            transition=VIDEO_TRANSITION_DURATION,
+            transitions=[scene.get("transition", "fade") for scene in plan["video"]["scenes"]],
+        )
 
         # Captions are timed proportionally to each spoken narration duration.
         # This is approximate alignment, not word-level speech recognition.
@@ -1395,8 +1399,11 @@ async def run_pipeline():
             probe_duration(end_audio),
             end_duration,
         ))
-        combined_srt = temp / "captions.srt"
-        combined_srt.write_text(build_combined_srt(caption_tracks), encoding="utf-8")
+        combined_srt = write_combined_srt(
+            caption_tracks,
+            temp / "captions.srt",
+            transition_overlap=VIDEO_TRANSITION_DURATION,
+        )
         captioned_video = OUTPUT / "nur_reel_captioned.mp4"
         burn_subtitle_track(video_path, combined_srt, captioned_video)
         captioned_video.replace(video_path)
