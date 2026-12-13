@@ -60,8 +60,6 @@ def validate_story_plan(plan: dict) -> None:
         expected_caption = derive_on_screen_text(scene["voiceover"])
         if scene["on_screen_text"] != expected_caption:
             raise ValueError(f"scene {i+1} on_screen_text must be a verbatim voiceover excerpt")
-        expected_caption = derive_on_screen_text(scene["voiceover"])
-        if scene["on_screen_text"] != expected_caption:
             raise ValueError(f"scene {i+1} on_screen_text must be a verbatim voiceover excerpt")
         for field in ("camera_direction", "movement", "visual_asset_type", "transition", "sound_effect", "ambient_sound"):
             value = str(scene.get(field, "")).strip()
