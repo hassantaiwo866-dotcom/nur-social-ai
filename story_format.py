@@ -6,7 +6,14 @@ VISUAL_STYLES = ("cinematic_documentary", "tactile_editorial_collage", "hybrid_d
 
 def scene_defaults_for_beat(scene: dict) -> dict:
     beat = str(scene.get("beat", "")).upper()
-    defaults = {"camera_direction": "Natural cinematic framing; preserve visual clarity.", "movement": "Subtle camera movement only.", "visual_asset_type": "original_character_scene", "transition": "soft_cut", "sound_effect": "none"}
+    defaults = {
+        "camera_direction": "Natural cinematic framing; preserve visual clarity.",
+        "movement": "Subtle camera movement only.",
+        "visual_asset_type": "original_character_scene",
+        "transition": "soft_cut",
+        "sound_effect": "A restrained, scene-matched foreground sound; keep it below narration.",
+        "ambient_sound": "Natural room tone or location ambience, subtle and continuous beneath narration.",
+    }
     if "HOOK" in beat:
         defaults.update(camera_direction="Immediate visual detail or human moment; no establishing logo shot.", movement="Purposeful, restrained push-in or movement that earns attention.")
     elif "RE-HOOK" in beat:
@@ -26,8 +33,12 @@ def validate_story_plan(plan: dict) -> None:
         if STORY_BEATS[i].split(" / ")[0] not in beat: raise ValueError(f"scene {i+1} must represent {STORY_BEATS[i]}")
         for field in ("voiceover", "on_screen_text", "image_prompt"):
             if not str(scene.get(field, "")).strip(): raise ValueError(f"scene {i+1} missing {field}")
-        for field in ("camera_direction", "movement", "visual_asset_type", "transition", "sound_effect"):
-            if not str(scene.get(field, "")).strip(): raise ValueError(f"scene {i+1} missing direction: {field}")
+        for field in ("camera_direction", "movement", "visual_asset_type", "transition", "sound_effect", "ambient_sound"):
+            value = str(scene.get(field, "")).strip()
+            if not value:
+                raise ValueError(f"scene {i+1} missing direction: {field}")
+            if field in ("sound_effect", "ambient_sound") and value.lower() in ("none", "n/a", "not applicable", "no sound"):
+                raise ValueError(f"scene {i+1} needs an explicit {field} direction")
     if not any(word in scenes[-1]["voiceover"].lower() for word in ("choose", "take", "try", "pause", "start", "ask", "write", "move", "reach", "notice")): raise ValueError("payoff scene should offer a practical next step")
 
 def repair_payoff_action(plan: dict) -> dict:
