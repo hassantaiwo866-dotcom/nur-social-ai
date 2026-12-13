@@ -3,7 +3,8 @@ import unittest
 from pathlib import Path
 
 from timed_captions import (
-    caption_chunks, build_srt, write_srt, build_combined_srt, write_combined_srt,\n    build_production_caption_tracks,
+    caption_chunks, build_srt, write_srt, build_combined_srt, write_combined_srt,
+    build_production_caption_tracks,
 )
 
 
