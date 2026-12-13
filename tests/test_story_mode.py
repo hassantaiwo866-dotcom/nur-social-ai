@@ -63,6 +63,12 @@ class OriginalStoryPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conflicting character identity"):
             apply_original_story_policy(video)
 
+    def test_rejects_named_character_reference_inside_scene_description(self):
+        video = self.make_video()
+        video["scenes"][2]["image_prompt"] = "The recurring lead stands beside Ada, who writes in a notebook."
+        with self.assertRaisesRegex(ValueError, "conflicting character identity"):
+            apply_original_story_policy(video)
+
     def test_identity_conflict_helper_accepts_neutral_action(self):
         self.assertIsNone(find_character_identity_conflict("The lead puts his phone away."))
 
