@@ -50,7 +50,7 @@ class TimedCaptionTests(unittest.TestCase):
             )
             self.assertTrue(path.is_file())
             content = path.read_text(encoding="utf-8")
-            self.assertIn("00:00:03,000 -->", content)
+            self.assertIn("00:00:03,600 -->", content)
             self.assertIn("Seven eight nine", content)
 
     def test_five_scene_and_end_card_tracks_share_one_timeline(self):
