@@ -241,12 +241,22 @@ def join_video_segments(segments, destination, transition=VIDEO_TRANSITION_DURAT
         video_label = next_video
         elapsed += durations[index] - transition
 
-    final_duration = sum(durations) - transition * (len(segments) - 1)
-    audio_inputs = "".join(f"[{index}:a]" for index in range(len(segments)))
+    # Video crossfades shorten the joined picture by one transition per join.
+    # Trim only the equivalent silent tail from each padded audio segment before
+    # concatenation. This keeps every narration intact, preserves sequential
+    # speech, and makes the audio and video timelines exactly the same length.
+    audio_inputs = []
+    for index, duration in enumerate(durations):
+        audio_duration = duration - transition
+        audio_label = f"[a{index}]"
+        filters.append(
+            f"[{index}:a]atrim=duration={audio_duration:.3f},"
+            f"asetpts=PTS-STARTPTS{audio_label}"
+        )
+        audio_inputs.append(audio_label)
     audio_filter = (
-        f"{audio_inputs}concat=n={len(segments)}:v=0:a=1[voice];"
-        f"[voice]atrim=duration={final_duration:.3f},asetpts=PTS-STARTPTS,"
-        "loudnorm=I=-16:TP=-1.5:LRA=11[audio]"
+        f"{''.join(audio_inputs)}concat=n={len(segments)}:v=0:a=1[voice];"
+        "[voice]loudnorm=I=-16:TP=-1.5:LRA=11[audio]"
     )
     filters.append(audio_filter)
     command.extend([
