@@ -47,7 +47,6 @@ class TimedCaptionTests(unittest.TestCase):
                     ("Seven eight nine ten eleven twelve.", 3.0, 3.6),
                 ],
                 Path(folder) / "captions" / "combined.srt",
-                transition_overlap=0.0,
             )
             self.assertTrue(path.is_file())
             content = path.read_text(encoding="utf-8")
@@ -60,7 +59,7 @@ class TimedCaptionTests(unittest.TestCase):
             for index in range(1, 5)
         ]
         tracks.append(("Nūr. Build the person you want to become.", 3.0, 4.2))
-        result = build_combined_srt(tracks, transition_overlap=0.35)
+        result = build_combined_srt(tracks)
         self.assertEqual(result.count(" --> "), 5)
         self.assertIn("Scene 4 narration", result)
         self.assertIn("Build the person", result)
