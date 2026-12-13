@@ -76,6 +76,32 @@ def write_combined_srt(
     return path
 
 
+def build_production_caption_tracks(
+    scenes, spoken_durations, end_card_text: str, end_card_duration: float,
+    segment_padding: float = 0.6,
+):
+    """Build ordered scene and end-card caption tracks from measured audio.
+
+    The renderer concatenates audio sequentially. Segment padding extends the
+    video scene after narration ends, but does not shift the next audio track.
+    """
+    if len(scenes) != len(spoken_durations):
+        raise ValueError("Every scene must have one measured narration duration.")
+    tracks = []
+    for scene, spoken_duration in zip(scenes, spoken_durations):
+        text = str(scene.get("voiceover") or "").strip()
+        spoken = float(spoken_duration)
+        if not text or spoken <= 0:
+            raise ValueError("Every scene requires narration and a positive audio duration.")
+        tracks.append((text, spoken, spoken + float(segment_padding)))
+    end_text = str(end_card_text or "").strip()
+    end_duration = float(end_card_duration)
+    if not end_text or end_duration <= 0:
+        raise ValueError("The end card requires narration and a positive audio duration.")
+    tracks.append((end_text, end_duration, end_duration))
+    return tracks
+
+
 def build_combined_srt(tracks, transition_overlap: float = 0.0) -> str:
     """Combine captions on sequential audio time; optional gaps are explicit.
 
