@@ -37,7 +37,7 @@ from production_reliability import (
 from scene_video_provider import generate_agnes_scene_clip
 from brand_tokens import PALETTE_HEX, WORDMARK, TAGLINE
 from media_rulebook import (choose_pillar, choose_post_type, validate_content, build_rulebook_metadata)
-from timed_captions import write_combined_srt
+from timed_captions import write_combined_srt, build_production_caption_tracks
 from media_quality import burn_subtitle_track
 from human_review import build_human_review_checklist
 from visual_checks import inspect_generated_scenes
@@ -1389,16 +1389,16 @@ async def run_pipeline():
 
         # Captions are timed proportionally to each spoken narration duration.
         # This is approximate alignment, not word-level speech recognition.
-        caption_tracks = []
-        for index, scene in enumerate(plan["video"]["scenes"]):
-            spoken = probe_duration(temp / f"voice_{index}.mp3")
-            segment_duration = spoken + 0.6
-            caption_tracks.append((scene["voiceover"], spoken, segment_duration))
-        caption_tracks.append((
+        scene_audio_durations = [
+            probe_duration(temp / f"voice_{index}.mp3")
+            for index in range(len(plan["video"]["scenes"]))
+        ]
+        caption_tracks = build_production_caption_tracks(
+            plan["video"]["scenes"],
+            scene_audio_durations,
             "Nūr. Build the person you want to become.",
             probe_duration(end_audio),
-            end_duration,
-        ))
+        )
         combined_srt = write_combined_srt(
             caption_tracks,
             temp / "captions.srt",
