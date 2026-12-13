@@ -21,6 +21,12 @@ def build_critique_prompt(plan: dict[str, Any]) -> str:
                 "voiceover": scene.get("voiceover"),
                 "on_screen_text": scene.get("on_screen_text"),
                 "image_prompt": scene.get("image_prompt"),
+                "character_id": scene.get("character_id"),
+                "character_direction": scene.get("character_direction"),
+                "camera_direction": scene.get("camera_direction"),
+                "movement": scene.get("movement"),
+                "sound_effect": scene.get("sound_effect"),
+                "ambient_sound": scene.get("ambient_sound"),
             }
             for scene in (plan.get("video") or {}).get("scenes", [])
             if isinstance(scene, dict)
@@ -35,7 +41,7 @@ def build_critique_prompt(plan: dict[str, Any]) -> str:
         "The content should recognise a real experience, teach one useful thing, "
         "give one practical action, or show verified Nūr progress. Check the hook, "
         "message clarity, script coherence, visual prompt suitability, captions, "
-        "sound direction and payoff. Return JSON only with exactly these keys: "
+        "sound direction and payoff. For visuals, verify every scene follows the same recurring lead and contains no contradictory named or gendered protagonist. For sound, inspect both sound_effect and ambient_sound in every scene; missing or none directions are incomplete. Return JSON only with exactly these keys: "
         "approved (boolean), blocking_issues (array of concise strings), "
         "suggestions (array of concise strings), criteria (object with hook, message, "
         "script, visuals, sound_and_captions, payoff; each value 1–5 integer). "
