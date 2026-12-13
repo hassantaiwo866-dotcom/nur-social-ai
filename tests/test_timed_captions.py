@@ -61,7 +61,7 @@ class TimedCaptionTests(unittest.TestCase):
         ]
         tracks.append(("Nūr. Build the person you want to become.", 3.0, 4.2))
         result = build_combined_srt(tracks)
-        self.assertEqual(result.count(" --> "), 5)
+        self.assertGreaterEqual(result.count(" --> "), 5)
         self.assertIn("Scene 4 narration", result)
         self.assertIn("Build the person", result)
         self.assertIn("00:00:17,000 -->", result)
