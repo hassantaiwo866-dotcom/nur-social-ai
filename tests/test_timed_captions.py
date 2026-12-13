@@ -2,7 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from timed_captions import caption_chunks, build_srt, write_srt, build_combined_srt
+from timed_captions import (
+    caption_chunks, build_srt, write_srt, build_combined_srt, write_combined_srt,
+)
 
 
 class TimedCaptionTests(unittest.TestCase):
@@ -36,6 +38,33 @@ class TimedCaptionTests(unittest.TestCase):
         ])
         self.assertIn("00:00:03,250 -->",result)
         self.assertIn("Seven eight nine",result)
+
+    def test_combined_writer_persists_utf8_caption_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write_combined_srt(
+                [
+                    ("One two three four five six.", 3.0, 3.6),
+                    ("Seven eight nine ten eleven twelve.", 3.0, 3.6),
+                ],
+                Path(folder) / "captions" / "combined.srt",
+                transition_overlap=0.35,
+            )
+            self.assertTrue(path.is_file())
+            content = path.read_text(encoding="utf-8")
+            self.assertIn("00:00:03,250 -->", content)
+            self.assertIn("Seven eight nine", content)
+
+    def test_five_scene_and_end_card_tracks_share_one_timeline(self):
+        tracks = [
+            (f"Scene {index} narration has enough words.", 4.0, 4.6)
+            for index in range(1, 5)
+        ]
+        tracks.append(("Nūr. Build the person you want to become.", 3.0, 4.2))
+        result = build_combined_srt(tracks, transition_overlap=0.35)
+        self.assertEqual(result.count(" --> "), 5)
+        self.assertIn("Scene 4 narration", result)
+        self.assertIn("Build the person", result)
+        self.assertIn("00:00:16,000 -->", result)
 
 
 if __name__=="__main__":
