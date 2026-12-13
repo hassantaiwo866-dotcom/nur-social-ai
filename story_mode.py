@@ -34,10 +34,10 @@ _CONFLICTING_SUBJECT_PATTERNS = (
 
 
 _WARDROBE_PATTERN = re.compile(
-    r"\\b(?:wears?|wearing|dressed\\s+in|clad\\s+in)\\s+"
-    r"(?:a|an|the)?\\s*[^,.!?;]{0,90}?"
-    r"\\b(?:shirt|shirts|overshirt|overshirts|jacket|jackets|hoodie|hoodies|"
-    r"sweater|sweaters|coat|coats|trousers|pants|jeans|shorts|uniform|outfit)\\b",
+    r"\b(?:wears?|wearing|dressed\s+in|clad\s+in)\s+"
+    r"(?:a|an|the)?\s*[^,.!?;]{0,90}?"
+    r"\b(?:shirt|shirts|overshirt|overshirts|jacket|jackets|hoodie|hoodies|"
+    r"sweater|sweaters|coat|coats|trousers|pants|jeans|shorts|uniform|outfit)\b",
     re.IGNORECASE,
 )
 
