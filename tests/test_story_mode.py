@@ -4,6 +4,7 @@ from story_mode import (
     CHARACTER_DESCRIPTION,
     CHARACTER_ID,
     apply_original_story_policy,
+    find_character_identity_conflict,
 )
 
 
@@ -48,6 +49,28 @@ class OriginalStoryPolicyTests(unittest.TestCase):
         prompts = [scene["image_prompt"] for scene in once["scenes"]]
         twice = apply_original_story_policy(once)
         self.assertEqual(prompts, [scene["image_prompt"] for scene in twice["scenes"]])
+
+
+    def test_rejects_named_second_protagonist(self):
+        video = self.make_video()
+        video["scenes"][0]["image_prompt"] = "Ada walks into the room and opens a notebook."
+        with self.assertRaisesRegex(ValueError, "conflicting character identity"):
+            apply_original_story_policy(video)
+
+    def test_rejects_gendered_second_protagonist(self):
+        video = self.make_video()
+        video["scenes"][1]["image_prompt"] = "A woman puts her phone away."
+        with self.assertRaisesRegex(ValueError, "conflicting character identity"):
+            apply_original_story_policy(video)
+
+    def test_rejects_named_character_reference_inside_scene_description(self):
+        video = self.make_video()
+        video["scenes"][2]["image_prompt"] = "The recurring lead stands beside Ada, who writes in a notebook."
+        with self.assertRaisesRegex(ValueError, "conflicting character identity"):
+            apply_original_story_policy(video)
+
+    def test_identity_conflict_helper_accepts_neutral_action(self):
+        self.assertIsNone(find_character_identity_conflict("The lead puts his phone away."))
 
     def test_invalid_video_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "video must be an object"):

@@ -548,7 +548,10 @@ def generate_editorial_plan(brand, history):
         "Use British English. Be calm, intelligent, precise and human. "
         "Short video storytelling must use Hook → Open Loop → Development → Mid-video Re-hook → Payoff. The complete rendered film including its end card must be 20–30 seconds. Keep combined scene narration to approximately 18–27 seconds and divide the timing across four scenes; do not pad scenes with long pauses. "
         "The four scenes must respectively establish curiosity, develop the idea, renew interest, "
-        "and resolve with a practical compassionate payoff. Never use shame, guilt, fear, "
+        "and resolve with a practical compassionate payoff. Every scene must follow the same "
+        "recurring fictional adult male lead: do not invent a character name, introduce a woman "
+        "or second protagonist, or switch pronouns/gender between scenes. Describe scene actions "
+        "using 'the lead' or consistent he/him pronouns. Never use shame, guilt, fear, "
         "exaggerated claims or manipulative cliffhangers. Create audience recognition, a real tension, "
         "a compassionate reframe, and one achievable action. Return valid JSON only, without Markdown fences."
     )
@@ -560,7 +563,7 @@ Avoid these recent topics: {recent}
 Return a JSON object with topic_slug, pillar_label, graphic, caption_image, video and caption_video.
 graphic must contain theme, headline, subtext and photo_prompt.
 video must contain a title and exactly four scenes.
-Each scene must contain beat, voiceover, on_screen_text, image_prompt, camera_direction, movement, visual_asset_type, transition and sound_effect.
+Each scene must contain beat, voiceover, on_screen_text, image_prompt, camera_direction, movement, visual_asset_type, transition, sound_effect and ambient_sound. Give every scene a concrete, restrained foreground sound cue and a separate natural ambient bed; neither may be "none".
 Use Hook/Open Loop in scene 1, Development in scene 2, Re-hook in scene 3, and Payoff in scene 4.
 Add video.visual_style selected from cinematic_documentary, tactile_editorial_collage, or hybrid_documentary_collage.
 Use original_character_story mode: all four scenes follow one recurring fictional lead. Do not use stock footage or stock-photo fallbacks. Build a coherent beginning, tension, turning point and practical resolution. Scene prompts must describe original scene action.
