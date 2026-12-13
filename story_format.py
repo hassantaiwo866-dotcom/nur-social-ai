@@ -10,7 +10,7 @@ def derive_on_screen_text(voiceover: str, max_words: int = 8) -> str:
     text = " ".join(str(voiceover or "").split())
     if not text:
         return ""
-    first_sentence = re.split(r"(?<=[.!?])\\s+", text, maxsplit=1)[0]
+    first_sentence = re.split(r"(?<=[.!?])\s+", text, maxsplit=1)[0]
     words = first_sentence.split()
     return first_sentence if len(words) <= max_words else " ".join(words[:max_words]).rstrip(" ,;:")
 
@@ -57,6 +57,9 @@ def validate_story_plan(plan: dict) -> None:
         if STORY_BEATS[i].split(" / ")[0] not in beat: raise ValueError(f"scene {i+1} must represent {STORY_BEATS[i]}")
         for field in ("voiceover", "on_screen_text", "image_prompt"):
             if not str(scene.get(field, "")).strip(): raise ValueError(f"scene {i+1} missing {field}")
+        expected_caption = derive_on_screen_text(scene["voiceover"])
+        if scene["on_screen_text"] != expected_caption:
+            raise ValueError(f"scene {i+1} on_screen_text must be a verbatim voiceover excerpt")
         expected_caption = derive_on_screen_text(scene["voiceover"])
         if scene["on_screen_text"] != expected_caption:
             raise ValueError(f"scene {i+1} on_screen_text must be a verbatim voiceover excerpt")
