@@ -33,6 +33,19 @@ _CONFLICTING_SUBJECT_PATTERNS = (
 )
 
 
+_WARDROBE_PATTERN = re.compile(
+    r"\\b(?:wears?|wearing|dressed\\s+in|clad\\s+in)\\s+"
+    r"(?:a|an|the)?\\s*[^,.!?;]{0,90}?"
+    r"\\b(?:shirt|shirts|overshirt|overshirts|jacket|jackets|hoodie|hoodies|"
+    r"sweater|sweaters|coat|coats|trousers|pants|jeans|shorts|uniform|outfit)\\b",
+    re.IGNORECASE,
+)
+
+
+def normalize_character_wardrobe_prompt(prompt: str) -> str:
+    """Remove model-authored outfit variants before canonical identity is added."""
+    return _WARDROBE_PATTERN.sub("wearing the established canonical outfit", str(prompt or ""))
+
 def find_character_identity_conflict(prompt: str) -> str | None:
     """Return a concise reason when a scene prompt introduces another lead."""
     for pattern in _CONFLICTING_SUBJECT_PATTERNS:
@@ -77,6 +90,8 @@ def apply_original_story_policy(video: dict) -> dict:
         scene.setdefault("character_direction", CHARACTER_DESCRIPTION)
         prompt = str(scene.get("image_prompt", "")).strip()
         if prompt:
+            if CHARACTER_DESCRIPTION not in prompt:
+                prompt = normalize_character_wardrobe_prompt(prompt)
             conflict = find_character_identity_conflict(prompt)
             if conflict:
                 raise ValueError(
