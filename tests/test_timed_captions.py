@@ -36,7 +36,7 @@ class TimedCaptionTests(unittest.TestCase):
             ("One two three four five six.",3.0,3.6),
             ("Seven eight nine ten eleven twelve.",3.0,3.6),
         ])
-        self.assertIn("00:00:03,250 -->",result)
+        self.assertIn("00:00:03,600 -->",result)
         self.assertIn("Seven eight nine",result)
 
     def test_combined_writer_persists_utf8_caption_file(self):
@@ -55,7 +55,7 @@ class TimedCaptionTests(unittest.TestCase):
 
     def test_five_scene_and_end_card_tracks_share_one_timeline(self):
         tracks = [
-            (f"Scene {index} narration has enough words.", 4.0, 4.6)
+            (f"Scene {index} narration has enough words.", 4.0, 4.25)
             for index in range(1, 5)
         ]
         tracks.append(("Nūr. Build the person you want to become.", 3.0, 4.2))
@@ -106,6 +106,15 @@ class TimedCaptionTests(unittest.TestCase):
                 segment_padding=0.2,
                 transition_duration=0.35,
             )
+
+
+    def test_generator_uses_only_combined_caption_path(self):
+        import inspect
+        import nur_generator
+        source = inspect.getsource(nur_generator.run_pipeline)
+        self.assertNotIn("write_srt(", source)
+        self.assertIn("build_production_caption_tracks(", source)
+        self.assertIn("write_combined_srt(", source)
 
 
 if __name__=="__main__":
