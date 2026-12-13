@@ -52,6 +52,23 @@ class StoryFormatTests(unittest.TestCase):
         # validate_plan is nested; story format validates canonical labels, so normalization is exercised by production code.
         self.assertEqual(len(plan["video"]["scenes"]),4)
 
+    def test_caption_alignment_uses_verbatim_voiceover_excerpt(self):
+        plan = self.plan()
+        plan["video"]["scenes"][0]["voiceover"] = "He pauses, notices the distraction, and chooses one task."
+        plan["video"]["scenes"][0]["on_screen_text"] = "A fresh start begins now."
+        align_scene_captions(plan)
+        caption = plan["video"]["scenes"][0]["on_screen_text"]
+        self.assertEqual(caption, "He pauses, notices the distraction, and chooses")
+        self.assertIn(caption, plan["video"]["scenes"][0]["voiceover"])
+        validate_story_plan(plan)
+
+    def test_caption_alignment_preserves_short_voiceover(self):
+        self.assertEqual(derive_on_screen_text("Choose one helpful step."), "Choose one helpful step.")
+
+    def test_caption_mismatch_is_rejected_without_alignment(self):
+        plan = self.plan()
+        with self.assertRaisesRegex(ValueError, "verbatim voiceover excerpt"):
+            validate_story_plan(plan)
     def test_valid_story_arc(self):
         validate_story_plan(self.plan()); self.assertEqual(len(VISUAL_STYLES),3)
     def test_wrong_beat_rejected(self):
