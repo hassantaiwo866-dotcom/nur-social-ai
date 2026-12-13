@@ -63,6 +63,19 @@ def write_srt(text: str, duration: float, destination: str | Path) -> Path:
     path.write_text(build_srt(text,duration),encoding="utf-8")
     return path
 
+def write_combined_srt(
+    tracks, destination: str | Path, transition_overlap: float = 0.35
+) -> Path:
+    """Write the single combined scene/end-card caption track as UTF-8 SRT."""
+    path = Path(destination)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        build_combined_srt(tracks, transition_overlap=transition_overlap),
+        encoding="utf-8",
+    )
+    return path
+
+
 def build_combined_srt(tracks, transition_overlap: float = 0.35) -> str:
     """Combine (text, spoken_duration, segment_duration) tracks on the joined timeline."""
     if not tracks:
