@@ -25,3 +25,12 @@ The renderer now supports a restrained tactile caption treatment for the collage
 
 ## Verification
 Prompt and local validation enforce story structure and scene direction. Unit tests validate accepted/rejected plans. This does not verify actual visual quality, pacing, sound design, provider availability or collage rendering; generated media still needs human review.
+
+
+## Character and audio consistency hardening
+
+- Original-character prompts are checked for contradictory gendered subjects and named second protagonists before media generation. Conflicting prompts fail validation rather than being silently merged with the canonical lead description.
+- The generation brief explicitly requires one unnamed recurring adult male lead across all four scenes.
+- Every scene carries separate foreground sound-effect and ambient-sound directions. Missing or explicit `none` audio directions fail structural validation.
+- The independent editorial critic receives character identity, character direction, camera/movement, foreground sound and ambient sound fields, and is instructed to inspect continuity and audio completeness.
+- These checks reduce avoidable prompt contradictions but do not prove image-level identity continuity or final audio quality. Visual/audio human review remains mandatory.
