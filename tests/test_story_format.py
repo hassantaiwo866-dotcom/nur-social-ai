@@ -39,6 +39,26 @@ class StoryFormatTests(unittest.TestCase):
     def test_wrong_beat_rejected(self):
         plan=self.plan(); plan["video"]["scenes"][2]["beat"]="MIDPOINT"
         with self.assertRaisesRegex(ValueError,"scene 3"): validate_story_plan(plan)
+
+    def test_scene_defaults_include_explicit_foreground_and_ambient_audio(self):
+        defaults = scene_defaults_for_beat({"beat": "DEVELOPMENT"})
+        self.assertTrue(defaults["sound_effect"])
+        self.assertTrue(defaults["ambient_sound"])
+        self.assertNotEqual(defaults["sound_effect"].lower(), "none")
+        self.assertNotEqual(defaults["ambient_sound"].lower(), "none")
+
+    def test_missing_ambient_audio_rejected(self):
+        plan = self.plan()
+        del plan["video"]["scenes"][1]["ambient_sound"]
+        with self.assertRaisesRegex(ValueError, "ambient_sound"):
+            validate_story_plan(plan)
+
+    def test_none_audio_direction_rejected(self):
+        plan = self.plan()
+        plan["video"]["scenes"][2]["sound_effect"] = "none"
+        with self.assertRaisesRegex(ValueError, "sound_effect"):
+            validate_story_plan(plan)
+
     def test_missing_direction_rejected(self):
         plan=self.plan(); plan["video"]["scenes"][0]["movement"]=""
         with self.assertRaisesRegex(ValueError,"movement"): validate_story_plan(plan)
