@@ -64,7 +64,7 @@ def write_srt(text: str, duration: float, destination: str | Path) -> Path:
     return path
 
 def write_combined_srt(
-    tracks, destination: str | Path, transition_overlap: float = 0.35
+    tracks, destination: str | Path, transition_overlap: float = 0.0
 ) -> Path:
     """Write the single combined scene/end-card caption track as UTF-8 SRT."""
     path = Path(destination)
@@ -76,8 +76,13 @@ def write_combined_srt(
     return path
 
 
-def build_combined_srt(tracks, transition_overlap: float = 0.35) -> str:
-    """Combine (text, spoken_duration, segment_duration) tracks on the joined timeline."""
+def build_combined_srt(tracks, transition_overlap: float = 0.0) -> str:
+    """Combine captions on sequential audio time; optional gaps are explicit.
+
+    Video crossfades do not overlap narration: the renderer concatenates each
+    segment audio stream sequentially. Therefore production captions default
+    to zero inter-track overlap, regardless of the visual transition duration.
+    """
     if not tracks:
         raise ValueError("At least one caption track is required.")
     cursor=0.0
