@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from timed_captions import (
-    caption_chunks, build_srt, write_srt, build_combined_srt, write_combined_srt,
+    caption_chunks, build_srt, write_srt, build_combined_srt, write_combined_srt,\n    build_production_caption_tracks,
 )
 
 
@@ -47,11 +47,11 @@ class TimedCaptionTests(unittest.TestCase):
                     ("Seven eight nine ten eleven twelve.", 3.0, 3.6),
                 ],
                 Path(folder) / "captions" / "combined.srt",
-                transition_overlap=0.35,
+                transition_overlap=0.0,
             )
             self.assertTrue(path.is_file())
             content = path.read_text(encoding="utf-8")
-            self.assertIn("00:00:03,250 -->", content)
+            self.assertIn("00:00:03,000 -->", content)
             self.assertIn("Seven eight nine", content)
 
     def test_five_scene_and_end_card_tracks_share_one_timeline(self):
@@ -64,7 +64,49 @@ class TimedCaptionTests(unittest.TestCase):
         self.assertEqual(result.count(" --> "), 5)
         self.assertIn("Scene 4 narration", result)
         self.assertIn("Build the person", result)
-        self.assertIn("00:00:16,000 -->", result)
+        self.assertIn("00:00:17,000 -->", result)
+
+    def test_production_tracks_match_crossfaded_video_timeline(self):
+        scenes = [
+            {"voiceover": f"Scene {index} narration has enough words."}
+            for index in range(1, 5)
+        ]
+        tracks = build_production_caption_tracks(
+            scenes,
+            [4.0, 4.0, 4.0, 4.0],
+            "Nūr. Build the person you want to become.",
+            3.0,
+            4.2,
+            transition_duration=0.35,
+        )
+        self.assertEqual(len(tracks), 5)
+        self.assertEqual(tracks[0], (scenes[0]["voiceover"], 4.0, 4.25))
+        self.assertEqual(tracks[3], (scenes[3]["voiceover"], 4.0, 4.25))
+        self.assertEqual(tracks[4][1:], (3.0, 4.2))
+        result = build_combined_srt(tracks)
+        self.assertIn("00:00:17,000 -->", result)
+
+    def test_production_tracks_reject_scene_duration_count_mismatch(self):
+        with self.assertRaisesRegex(ValueError, "one measured narration duration"):
+            build_production_caption_tracks(
+                [{"voiceover": "A scene narration."}],
+                [],
+                "End card narration.",
+                3.0,
+                4.2,
+            )
+
+    def test_production_tracks_reject_padding_shorter_than_transition(self):
+        with self.assertRaisesRegex(ValueError, "at least as long"):
+            build_production_caption_tracks(
+                [{"voiceover": "A scene narration."}],
+                [4.0],
+                "End card narration.",
+                3.0,
+                4.2,
+                segment_padding=0.2,
+                transition_duration=0.35,
+            )
 
 
 if __name__=="__main__":
