@@ -23,7 +23,7 @@ STORY_SOURCE_POLICY = "original_only"
 
 _CONFLICTING_SUBJECT_PATTERNS = (
     re.compile(r"\b(?:woman|women|girl|girls|female lead|she|her)\b", re.IGNORECASE),
-    re.compile(r"\b(?:named|called|featuring|with|beside|near|alongside)\s+([A-Z][a-z]{2,})\b"),
+    re.compile(r"\b(?:named|called|featuring|beside|near|alongside)\s+([A-Z][a-z]{2,})\b"),
     re.compile(
         r"(?:^|[.!?]\s+)([A-Z][a-z]{2,})\s+"
         r"(?:is|was|walks|walked|sits|sat|stands|stood|looks|looked|"
