@@ -1,5 +1,5 @@
 import unittest
-from story_format import validate_story_plan, scene_defaults_for_beat, VISUAL_STYLES, complete_missing_captions, repair_payoff_action
+from story_format import validate_story_plan, scene_defaults_for_beat, VISUAL_STYLES, complete_missing_captions, repair_payoff_action, align_scene_captions, derive_on_screen_text
 
 class StoryFormatTests(unittest.TestCase):
     def plan(self):
@@ -8,6 +8,25 @@ class StoryFormatTests(unittest.TestCase):
         for beat in beats:
             scenes.append({"beat":beat,"voiceover":"Pause and choose one helpful step.","on_screen_text":"Choose one step","image_prompt":beat,**scene_defaults_for_beat({"beat":beat})})
         return {"video":{"visual_style":"hybrid_documentary_collage","scenes":scenes}}
+
+    def test_caption_alignment_uses_verbatim_voiceover_excerpt(self):
+        plan = self.plan()
+        plan["video"]["scenes"][0]["voiceover"] = "He pauses, notices the distraction, and chooses one task."
+        plan["video"]["scenes"][0]["on_screen_text"] = "A fresh start begins now."
+        align_scene_captions(plan)
+        caption = plan["video"]["scenes"][0]["on_screen_text"]
+        self.assertEqual(caption, "He pauses, notices the distraction, and chooses one")
+        self.assertIn(caption, plan["video"]["scenes"][0]["voiceover"])
+        validate_story_plan(plan)
+
+    def test_caption_alignment_preserves_short_voiceover(self):
+        self.assertEqual(derive_on_screen_text("Choose one helpful step."), "Choose one helpful step.")
+
+    def test_caption_mismatch_is_repaired_before_validation(self):
+        plan = self.plan()
+        align_scene_captions(plan)
+        self.assertEqual(plan["video"]["scenes"][0]["on_screen_text"], "Pause and choose one helpful step.")
+        validate_story_plan(plan)
 
     def test_missing_captions_are_completed(self):
         plan = {

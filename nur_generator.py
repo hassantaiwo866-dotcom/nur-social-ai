@@ -4,7 +4,7 @@ import json
 import math
 import os
 import random
-from story_format import validate_story_plan, scene_defaults_for_beat, complete_missing_captions, repair_payoff_action
+from story_format import validate_story_plan, scene_defaults_for_beat, complete_missing_captions, repair_payoff_action, align_scene_captions
 import shutil
 import struct
 import subprocess
@@ -617,6 +617,7 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
             for field, value in scene_defaults_for_beat(scene).items():
                 scene.setdefault(field, value)
         plan["video"] = apply_original_story_policy(plan["video"])
+        plan = align_scene_captions(plan)
         visual_prompts = {
             " ".join(str(scene["image_prompt"]).lower().split())
             for scene in scenes

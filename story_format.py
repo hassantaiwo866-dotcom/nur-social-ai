@@ -4,6 +4,30 @@ from __future__ import annotations
 STORY_BEATS = ("HOOK / OPEN LOOP", "DEVELOPMENT", "RE-HOOK", "PAYOFF")
 VISUAL_STYLES = ("cinematic_documentary", "tactile_editorial_collage", "hybrid_documentary_collage")
 
+def derive_on_screen_text(voiceover: str, max_words: int = 8) -> str:
+    """Return a concise, verbatim voiceover excerpt for the scene caption."""
+    import re
+    text = " ".join(str(voiceover or "").split())
+    if not text:
+        return ""
+    first_sentence = re.split(r"(?<=[.!?])\s+", text, maxsplit=1)[0]
+    words = first_sentence.split()
+    return first_sentence if len(words) <= max_words else " ".join(words[:max_words]).rstrip(" ,;:")
+
+
+def align_scene_captions(plan: dict) -> dict:
+    """Replace generated paraphrases with concise, exact voiceover excerpts."""
+    video = plan.get("video") if isinstance(plan, dict) else None
+    scenes = video.get("scenes") if isinstance(video, dict) else None
+    if isinstance(scenes, list):
+        for scene in scenes:
+            if isinstance(scene, dict):
+                caption = derive_on_screen_text(scene.get("voiceover", ""))
+                if caption:
+                    scene["on_screen_text"] = caption
+    return plan
+
+
 def scene_defaults_for_beat(scene: dict) -> dict:
     beat = str(scene.get("beat", "")).upper()
     defaults = {

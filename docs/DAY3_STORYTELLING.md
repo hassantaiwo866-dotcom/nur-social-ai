@@ -41,3 +41,11 @@ Prompt and local validation enforce story structure and scene direction. Unit te
 - The video renderer uses four transitions for the five rendered segments. The shared transition duration is 0.35 seconds.
 - The four story segments have 0.6 seconds of trailing padding; the visual join consumes 0.35 seconds of that padding. Audio narration remains sequential and is not cut. The end card retains its full segment duration.
 - Caption offsets follow the same effective audio segment durations. Timing remains proportional to word count, not speech-recognition alignment, and must be checked against the rendered audio.
+
+
+## Wardrobe and on-screen copy consistency
+
+- The recurring lead's canonical outfit is defined once in `story_mode.py`. Provider-authored wardrobe clauses are normalised so they cannot introduce a second colour or garment variant alongside the canonical outfit.
+- Each scene's on-screen text is derived as a concise verbatim excerpt from that scene's voiceover before independent critique. This removes paraphrase drift between spoken and displayed copy.
+- The production plan normalizer derives each scene's on-screen text as a concise verbatim excerpt from its voiceover before story-format validation and independent critique. Unit tests cover the transformation and preserve existing story-format validation behavior.
+- These deterministic text checks do not prove that generated images visually preserve the outfit; human review of the four images remains required.
