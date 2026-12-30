@@ -51,6 +51,18 @@ class PlatformPackagingTests(unittest.TestCase):
         self.assertEqual(result["spec"]["primary_asset"], "nur_post.png")
         self.assertIn("subreddit", " ".join(result["manual_handoff"]).lower())
         self.assertIn("AI-generated", result["caption"])
+        self.assertEqual(result["hashtags"], [])
+
+    def test_caption_limit_includes_selected_hashtags(self):
+        package = sample_package()
+        package["video_caption"] = ("A useful and compassionate next step. " * 100) + " #One #Two #Three"
+        for platform, spec in PLATFORM_SPECS.items():
+            with self.subTest(platform=platform):
+                result = prepare_platform_package(package, platform)
+                self.assertLessEqual(len(result["caption"]), spec["caption_limit"])
+                self.assertLessEqual(len(result["hashtags"]), spec["hashtag_limit"])
+                if platform != "reddit" and result["hashtags"]:
+                    self.assertTrue(result["caption"].endswith(" ".join(result["hashtags"])))
 
     def test_approval_and_qa_gates_fail_closed_by_default(self):
         with self.assertRaisesRegex(ValueError, "founder approval"):
