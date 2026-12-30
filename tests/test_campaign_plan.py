@@ -57,6 +57,16 @@ class CampaignPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "copy must be text"):
             validate_campaign_plan(plan)
 
+    def test_rejects_non_string_pillar_and_platform_entries_cleanly(self):
+        plan = make_template()
+        plan["days"][0]["pillar"] = []
+        with self.assertRaisesRegex(ValueError, "unknown pillar"):
+            validate_campaign_plan(plan)
+        plan = make_template()
+        plan["days"][0]["platforms"] = ["instagram", None]
+        with self.assertRaisesRegex(ValueError, "platform names"):
+            validate_campaign_plan(plan)
+
     def test_rejects_wrong_day_count_or_duplicates(self):
         plan = make_template()
         broken = copy.deepcopy(plan)
