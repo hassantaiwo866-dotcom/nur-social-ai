@@ -1211,6 +1211,24 @@ def persistent_workspace():
     return Path(handle.name), handle
 
 
+def _record_reused_cloudflare_asset(path: Path, *, reference_conditioned: bool,
+                                    scene_index: int | None = None) -> None:
+    """Preserve provenance and honest telemetry for checkpoint-reused AI imagery."""
+    ASSET_ATTRIBUTIONS.append({
+        "provider": "Cloudflare Workers AI",
+        "model": "@cf/black-forest-labs/flux-2-klein-4b",
+        "asset_id": path.name, "creator": "AI-generated", "source_page": None,
+        "license": "FLUX.2 Klein 4B; review applicable model licence",
+        "license_url": "https://developers.cloudflare.com/workers-ai/models/flux-2-klein-4b/",
+        "media_type": "ai_generated_image", "character_id": CHARACTER_ID,
+        "reference_conditioned": reference_conditioned, "scene_index": scene_index,
+        "reused_from_checkpoint": True, "review_required": True,
+    })
+    trace = new_trace("cloudflare_klein", skipped_reason="checkpoint_reused")
+    trace.update({"status": "reused", "quota_state": "ok"})
+    PROVIDER_TRACE.append(trace)
+
+
 async def run_pipeline():
     PROVIDER_TRACE.clear()
     VOICEOVER_TRACE.clear()
@@ -1315,6 +1333,7 @@ async def run_pipeline():
                 raw_reference = temp / "character_reference_raw.png"
                 if checkpoint_valid(checkpoint, "character_reference_raw", raw_reference, inputs_digest=inputs_digest):
                     reused_artifacts.append("character_reference_raw")
+                    _record_reused_cloudflare_asset(raw_reference, reference_conditioned=False)
                 else:
                     reference_ops = {
                         "cloudflare_klein": lambda: generate_cloudflare_image(
@@ -1373,6 +1392,9 @@ async def run_pipeline():
         def _conditioned_scene(scene, index, destination, reference):
             if checkpoint_valid(checkpoint, f"scene_{index}", destination, inputs_digest=inputs_digest):
                 reused_artifacts.append(f"scene_{index}")
+                _record_reused_cloudflare_asset(
+                    destination, reference_conditioned=True, scene_index=index,
+                )
                 return destination
             scene_context = dict(scene)
             scene_context["sequence_direction"] = scene_sequence_direction(index, len(plan["video"]["scenes"]))

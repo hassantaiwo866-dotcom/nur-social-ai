@@ -129,6 +129,11 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg
+
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
@@ -149,6 +154,7 @@ jobs:
           ENABLE_AGNES_VIDEO_GENERATION: "false"
         run: |
           python provider_orchestrator.py \
+            --include-fallback-chain \
             --workdir output/provider_smoke \
             --output output/provider_smoke_report.json
           python -c "
@@ -157,6 +163,8 @@ jobs:
           print('live_calls=', d['live_calls'], 'status=', d['status'], 'secrets_exposed=', d['secrets_exposed'])
           for t in d['traces']:
               print(t['adapter'], t['call_type'], t['status'], t['model'], t['quota_state'], t['retry_count'], t['latency_ms'], t['sanitised_error'])
+          for t in d.get('live_fallback_chain', {}).get('traces', []):
+              print('LIVE_FALLBACK', t['adapter'], t['status'], t['fallback_used'], t['model'], t.get('error_category'), t['sanitised_error'])
           "
 
       - name: Upload redacted provider smoke evidence

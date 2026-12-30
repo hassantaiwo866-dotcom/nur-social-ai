@@ -11,6 +11,7 @@ from provider_orchestrator import (
     adapter_available,
     bounded_call,
     classify_provider_error,
+    _trace_from_failure,
     configuration_audit,
     live_smoke_probes,
     new_trace,
@@ -47,6 +48,8 @@ class ProviderOrchestratorTests(unittest.TestCase):
         self.assertEqual(classify_provider_error(422, "bad request"), "validation")
         self.assertEqual(classify_provider_error(None, "policy violation"), "policy")
         self.assertEqual(classify_provider_error(None, "", exception=requests.Timeout("timed out")), "outage")
+        self.assertEqual(classify_provider_error(None, "503 Server Error: UNAVAILABLE"), "outage")
+        self.assertEqual(classify_provider_error(None, "HTTP 429: Too Many Requests"), "rate_limited")
 
     def test_raise_for_provider_response_sanitises_bearer_token(self):
         response = Mock(status_code=403, text='{"error": "Authorization: Bearer super-secret-value"}')
@@ -91,6 +94,26 @@ class ProviderOrchestratorTests(unittest.TestCase):
             bounded_call("cloudflare_klein", operation, sleep=lambda _: None)
         self.assertEqual(raised.exception.category, "quota_exhausted")
         self.assertEqual(len(calls), 1)
+
+    def test_failure_trace_preserves_retries_latency_and_attempted_model(self):
+        calls = []
+
+        def operation():
+            calls.append(1)
+            raise ProviderCallError("outage", "HTTP 503: high demand", 503,
+                                    model="gemini-3.8-flash")
+
+        with self.assertRaises(ProviderCallError) as raised:
+            bounded_call("gemini_text", operation, max_attempts=3, base_delay=0.0,
+                         sleep=lambda _: None, clock=lambda: len(calls))
+        trace = _trace_from_failure("gemini_text", raised.exception, live=True)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(trace["status"], "failure")
+        self.assertEqual(trace["call_type"], "live")
+        self.assertEqual(trace["error_category"], "outage")
+        self.assertEqual(trace["retry_count"], 2)
+        self.assertEqual(trace["latency_ms"], 3000.0)
+        self.assertEqual(trace["model"], "gemini-3.8-flash")
 
     def test_bounded_call_does_not_retry_invalid_credential(self):
         calls = []
@@ -276,6 +299,45 @@ class ProviderOrchestratorTests(unittest.TestCase):
         with self.assertRaises(ProviderCallError) as caught:
             _probe_groq_text(session=session, environ={"GROQ_API_KEY": "key"})
         self.assertEqual(caught.exception.category, "validation")
+
+    def test_live_fallback_chain_records_real_transient_failure_to_second_provider(self):
+        import tempfile
+        from pathlib import Path
+
+        session = Mock()
+        models = Mock(status_code=200, text="{}")
+        models.json.return_value = {
+            "models": [{"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]}],
+            "data": [{"id": "openai/gpt-oss-120b", "active": True}],
+        }
+        unavailable = Mock(status_code=503, text='{"error": {"status": "UNAVAILABLE", "message": "high demand"}}')
+        ready = Mock(status_code=200, text="{}")
+        ready.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": "ready"}]}}],
+            "choices": [{"message": {"content": "ready"}}],
+        }
+        session.get.return_value = models
+        session.post.side_effect = (
+            lambda url, *args, **kwargs: unavailable
+            if "generativelanguage.googleapis.com" in url else ready
+        )
+        env = {"GEMINI_API_KEY": "key", "GROQ_API_KEY": "key"}
+        with tempfile.TemporaryDirectory() as folder, \
+             patch("provider_orchestrator._probe_edge_tts", return_value=("en-GB-RyanNeural", {})), \
+             patch("provider_orchestrator._probe_ffmpeg_local", return_value=("local_ambient_sound", {})):
+            report = live_smoke_probes(
+                Path(folder), environ=env, session=session, include_image_generation=False,
+                include_fallback_chain=True, max_attempts=3, base_delay=0.0, sleep=lambda _: None,
+            )
+        chain = report["live_fallback_chain"]
+        self.assertEqual(chain["capability"], "text_author")
+        self.assertEqual(chain["status"], "success")
+        self.assertTrue(chain["fallback_used"])
+        self.assertIsNone(chain["simulation_label"])
+        self.assertEqual([t["adapter"] for t in chain["traces"]], ["gemini_text", "groq_text"])
+        self.assertEqual(chain["traces"][0]["error_category"], "outage")
+        self.assertEqual(chain["traces"][0]["retry_count"], 2)
+        self.assertEqual(chain["traces"][1]["status"], "success")
 
     def test_simulated_fallback_paths_are_labelled_and_preserve_failure_traces(self):
         sim = simulate_fallback_paths()

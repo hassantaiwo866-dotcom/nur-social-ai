@@ -202,10 +202,13 @@ CAPABILITY_ORDER: dict[str, tuple[str, ...]] = {
 class ProviderCallError(RuntimeError):
     """Classified provider failure carrying a sanitised diagnostic message."""
 
-    def __init__(self, category: str, message: str, status_code: int | None = None):
+    def __init__(self, category: str, message: str, status_code: int | None = None,
+                 model: str | None = None):
         super().__init__(sanitize_diagnostic_text(message, 500))
         self.category = category
         self.status_code = status_code
+        self.model = model
+        self.trace: dict[str, Any] | None = None
 
 
 class ProviderExhaustedError(RuntimeError):
@@ -217,6 +220,11 @@ def classify_provider_error(status_code: int | None, detail: object = "",
     """Return one of: invalid_credential, permission, quota_exhausted,
     rate_limited, outage, validation, policy, unknown."""
     text = sanitize_diagnostic_text(detail, 500).lower()
+    if status_code is None:
+        import re
+        match = re.search(r"\b(?:http\s+)?([45]\d\d)\b", text)
+        if match:
+            status_code = int(match.group(1))
     if status_code == 401 or "invalid api key" in text or "unauthorized" in text:
         return "invalid_credential"
     if status_code == 402 or "billing not enabled" in text or "payment required" in text:
@@ -334,6 +342,7 @@ def new_trace(key: str, *, live: bool = False, skipped_reason: str | None = None
         "retry_count": 0,
         "latency_ms": None,
         "status": "skipped" if skipped_reason else "pending",
+        "error_category": None,
         "fallback_used": False,
         "sanitised_error": None,
         "skipped_reason": sanitize_diagnostic_text(skipped_reason, 200) if skipped_reason else None,
@@ -356,12 +365,14 @@ def bounded_call(
     trace = new_trace(key, live=live)
     started = clock()
     retries = 0
+    attempted_model: str | None = None
     for attempt in range(max_attempts):
         try:
             result = operation()
         except ProviderCallError as error:
             category = error.category
             message = sanitize_diagnostic_text(error, 500)
+            attempted_model = getattr(error, "model", None)
         except (requests.Timeout, requests.ConnectionError) as error:
             category = "outage"
             message = sanitize_diagnostic_text(f"{type(error).__name__}: {error}", 500)
@@ -386,19 +397,30 @@ def bounded_call(
     trace.update({
         "status": "failure", "retry_count": retries,
         "latency_ms": round((clock() - started) * 1000, 1),
+        "error_category": category,
+        "quota_state": "quota_exhausted" if category == "quota_exhausted"
+        else "rate_limited" if category == "rate_limited" else "unknown",
         "sanitised_error": message,
     })
-    raise ProviderCallError(category, message)
+    failure = ProviderCallError(category, message, model=attempted_model)
+    failure.trace = trace
+    raise failure
 
 
 def _trace_from_failure(key: str, error: ProviderCallError, *, live: bool) -> dict[str, Any]:
-    trace = new_trace(key, live=live)
-    trace.update({
-        "status": "failure",
-        "quota_state": "quota_exhausted" if error.category == "quota_exhausted"
-        else "rate_limited" if error.category == "rate_limited" else "unknown",
-        "sanitised_error": sanitize_diagnostic_text(error, 500),
-    })
+    if getattr(error, "trace", None) is not None:
+        trace = dict(error.trace)
+        trace["call_type"] = "live" if live else "mocked"
+    else:
+        trace = new_trace(key, live=live)
+        trace.update({
+            "status": "failure", "error_category": error.category,
+            "quota_state": "quota_exhausted" if error.category == "quota_exhausted"
+            else "rate_limited" if error.category == "rate_limited" else "unknown",
+            "sanitised_error": sanitize_diagnostic_text(error, 500),
+        })
+    if getattr(error, "model", None):
+        trace["model"] = error.model
     return trace
 
 
@@ -475,24 +497,35 @@ def _probe_gemini_text(session=requests, environ=None) -> tuple[str, dict[str, A
     key = str(env.get("GEMINI_API_KEY", "") or "").strip()
     if not key:
         raise ProviderCallError("invalid_credential", "GEMINI_API_KEY is not configured.")
-    model = discover_gemini_model(key, str(env.get("GEMINI_MODEL", "") or "").strip() or None, session=session)
-    response = raise_for_provider_response(session.post(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-        headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-        json={
-            "contents": [{"role": "user", "parts": [{"text": SMOKE_INFERENCE_PROMPT}]}],
-            "generationConfig": {"maxOutputTokens": 16, "temperature": 0},
-        },
-        timeout=(15, 45),
+    raise_for_provider_response(session.get(
+        "https://generativelanguage.googleapis.com/v1beta/models",
+        headers={"x-goog-api-key": key}, params={"pageSize": 1000}, timeout=30,
     ))
-    payload = response.json() if callable(getattr(response, "json", None)) else {}
-    candidates = payload.get("candidates", []) if isinstance(payload, dict) else []
-    parts = (candidates[0].get("content", {}).get("parts", [])
-             if candidates and isinstance(candidates[0], dict) else [])
-    text = parts[0].get("text", "") if parts and isinstance(parts[0], dict) else ""
-    if not str(text).strip():
-        raise ProviderCallError("validation", "Gemini inference returned no text content.")
-    return model, {"inference": "real_generation", "prompt": "minimal_readiness_probe", "output_discarded": True}
+    model = discover_gemini_model(key, str(env.get("GEMINI_MODEL", "") or "").strip() or None, session=session)
+    try:
+        response = raise_for_provider_response(session.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+            json={
+                "contents": [{"role": "user", "parts": [{"text": SMOKE_INFERENCE_PROMPT}]}],
+                "generationConfig": {"maxOutputTokens": 128, "temperature": 0},
+            },
+            timeout=(15, 45),
+        ))
+        payload = response.json() if callable(getattr(response, "json", None)) else {}
+        candidates = payload.get("candidates", []) if isinstance(payload, dict) else []
+        first = candidates[0] if candidates and isinstance(candidates[0], dict) else {}
+        parts = first.get("content", {}).get("parts", [])
+        text = parts[0].get("text", "") if parts and isinstance(parts[0], dict) else ""
+        if not str(text).strip():
+            shape = {"finish_reason": first.get("finishReason"),
+                     "part_keys": sorted(parts[0].keys()) if parts and isinstance(parts[0], dict) else []}
+            raise ProviderCallError("validation", f"Gemini inference returned no text content; shape={shape}", model=model)
+    except ProviderCallError as error:
+        error.model = model
+        raise
+    return model, {"inference": "real_generation", "prompt": "minimal_readiness_probe",
+                   "output_discarded": True, "max_output_tokens": 128}
 
 
 def _probe_groq_text(session=requests, environ=None) -> tuple[str, dict[str, Any]]:
@@ -502,24 +535,40 @@ def _probe_groq_text(session=requests, environ=None) -> tuple[str, dict[str, Any
     key = str(env.get("GROQ_API_KEY", "") or "").strip()
     if not key:
         raise ProviderCallError("invalid_credential", "GROQ_API_KEY is not configured.")
-    model = discover_groq_model(key, str(env.get("GROQ_MODEL", "") or "").strip() or None, session=session)
-    response = raise_for_provider_response(session.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        json={
-            "model": model,
-            "messages": [{"role": "user", "content": SMOKE_INFERENCE_PROMPT}],
-            "max_tokens": 16,
-            "temperature": 0,
-        },
-        timeout=(15, 45),
+    raise_for_provider_response(session.get(
+        "https://api.groq.com/openai/v1/models",
+        headers={"Authorization": f"Bearer {key}"}, timeout=30,
     ))
-    payload = response.json() if callable(getattr(response, "json", None)) else {}
-    choices = payload.get("choices", []) if isinstance(payload, dict) else []
-    text = choices[0].get("message", {}).get("content", "") if choices else ""
-    if not str(text).strip():
-        raise ProviderCallError("validation", "Groq inference returned no text content.")
-    return model, {"inference": "real_generation", "prompt": "minimal_readiness_probe", "output_discarded": True}
+    model = discover_groq_model(key, str(env.get("GROQ_MODEL", "") or "").strip() or None, session=session)
+    try:
+        response = raise_for_provider_response(session.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": SMOKE_INFERENCE_PROMPT}],
+                "max_tokens": 256,
+                "temperature": 0,
+            },
+            timeout=(15, 45),
+        ))
+        payload = response.json() if callable(getattr(response, "json", None)) else {}
+        choices = payload.get("choices", []) if isinstance(payload, dict) else []
+        first = choices[0] if choices and isinstance(choices[0], dict) else {}
+        message = first.get("message", {}) if isinstance(first.get("message", {}), dict) else {}
+        text = message.get("content", "")
+        if not str(text).strip():
+            shape = {
+                "finish_reason": first.get("finish_reason"),
+                "message_keys": sorted(message.keys()),
+                "usage": payload.get("usage"),
+            }
+            raise ProviderCallError("validation", f"Groq inference returned no text content; shape={shape}", model=model)
+    except ProviderCallError as error:
+        error.model = model
+        raise
+    return model, {"inference": "real_generation", "prompt": "minimal_readiness_probe",
+                   "output_discarded": True, "max_tokens": 256}
 
 
 def _probe_cloudflare_image(destination: str | Path, session=requests, environ=None) -> tuple[str, dict[str, Any]]:
@@ -553,6 +602,7 @@ def live_smoke_probes(
     environ: dict[str, Any] | None = None,
     session=requests,
     include_image_generation: bool = True,
+    include_fallback_chain: bool = False,
     max_attempts: int = 3,
     base_delay: float = 1.0,
     sleep: Callable[[float], None] = time.sleep,
@@ -636,6 +686,29 @@ def live_smoke_probes(
     add("gemini_image", live=False, reason="paid_mode_excluded_from_free_only")
     add("telegram_review", live=False, reason="private_review_transport_not_probed")
     add("telegram_publish", live=False, reason="publishing_disabled_without_founder_authorisation")
+    if include_fallback_chain:
+        try:
+            _, chain_traces = run_with_fallback(
+                "text_author",
+                {
+                    "gemini_text": lambda: _probe_gemini_text(session=session, environ=env),
+                    "groq_text": lambda: _probe_groq_text(session=session, environ=env),
+                },
+                live=True, environ=env, max_attempts=max_attempts,
+                base_delay=base_delay, sleep=sleep,
+            )
+            chain_status = "success"
+        except ProviderExhaustedError as error:
+            chain_traces = getattr(error, "traces", [])
+            chain_status = "exhausted"
+        report["live_fallback_chain"] = {
+            "capability": "text_author",
+            "chain": list(CAPABILITY_ORDER["text_author"]),
+            "status": chain_status,
+            "fallback_used": any(item.get("fallback_used") for item in chain_traces),
+            "simulation_label": None,
+            "traces": chain_traces,
+        }
     report["simulated_fallback_paths"] = simulate_fallback_paths()
     return report
 
@@ -747,9 +820,11 @@ if __name__ == "__main__":
     parser.add_argument("--workdir", default="output/provider_smoke")
     parser.add_argument("--output", default="output/provider_smoke_report.json")
     parser.add_argument("--no-image-generation", action="store_true")
+    parser.add_argument("--include-fallback-chain", action="store_true")
     args = parser.parse_args()
     result = (configuration_audit() if args.audit_only else live_smoke_probes(
-        args.workdir, include_image_generation=not args.no_image_generation
+        args.workdir, include_image_generation=not args.no_image_generation,
+        include_fallback_chain=args.include_fallback_chain,
     ))
     target = write_provider_report(result, args.output)
     print(f"Provider report written to {target}; status={result.get('status', 'audit')}")
