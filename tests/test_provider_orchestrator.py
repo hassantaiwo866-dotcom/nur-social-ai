@@ -1,0 +1,222 @@
+import unittest
+from unittest.mock import Mock
+
+import requests
+
+from provider_orchestrator import (
+    ADAPTERS,
+    CAPABILITY_ORDER,
+    ProviderCallError,
+    ProviderExhaustedError,
+    adapter_available,
+    bounded_call,
+    classify_provider_error,
+    configuration_audit,
+    live_smoke_probes,
+    new_trace,
+    raise_for_provider_response,
+    run_with_fallback,
+)
+
+
+class ProviderOrchestratorTests(unittest.TestCase):
+    def test_only_registered_adapters_and_capability_chains(self):
+        self.assertEqual(set(CAPABILITY_ORDER), {"text_author", "image", "motion", "voice", "audio_assembly"})
+        self.assertEqual(CAPABILITY_ORDER["voice"], ("edge_tts",))
+        self.assertEqual(CAPABILITY_ORDER["text_author"], ("gemini_text", "groq_text"))
+        self.assertEqual(CAPABILITY_ORDER["image"], ("cloudflare_klein", "cloudflare_schnell"))
+        self.assertEqual(CAPABILITY_ORDER["motion"], ("agnes_video", "ffmpeg_motion"))
+        for chain in CAPABILITY_ORDER.values():
+            for key in chain:
+                self.assertIn(key, ADAPTERS)
+                self.assertIn("image" if key.startswith("cloudflare") else ADAPTERS[key]["capabilities"][0], ADAPTERS[key]["capabilities"])
+        self.assertFalse(ADAPTERS["gemini_image"]["fallback_capable"])
+        self.assertFalse(ADAPTERS["telegram_publish"]["fallback_capable"])
+
+    def test_error_classification(self):
+        self.assertEqual(classify_provider_error(401, "invalid api key"), "invalid_credential")
+        self.assertEqual(classify_provider_error(403, "forbidden"), "permission")
+        self.assertEqual(classify_provider_error(403, "Daily limit for inference exceeded"), "quota_exhausted")
+        self.assertEqual(classify_provider_error(402, "billing not enabled"), "quota_exhausted")
+        self.assertEqual(classify_provider_error(429, "rate limit exceeded"), "rate_limited")
+        self.assertEqual(classify_provider_error(429, "daily quota exhausted"), "quota_exhausted")
+        self.assertEqual(classify_provider_error(503, "service unavailable"), "outage")
+        self.assertEqual(classify_provider_error(422, "bad request"), "validation")
+        self.assertEqual(classify_provider_error(None, "policy violation"), "policy")
+        self.assertEqual(classify_provider_error(None, "", exception=requests.Timeout("timed out")), "outage")
+
+    def test_raise_for_provider_response_sanitises_bearer_token(self):
+        response = Mock(status_code=403, text='{"error": "Authorization: Bearer super-secret-value"}')
+        with self.assertRaises(ProviderCallError) as raised:
+            raise_for_provider_response(response)
+        self.assertEqual(raised.exception.category, "permission")
+        self.assertNotIn("super-secret-value", str(raised.exception))
+        self.assertIn("[REDACTED]", str(raised.exception))
+
+    def test_telemetry_contains_required_fields_and_no_secrets(self):
+        trace = new_trace("groq_text", live=True)
+        for field in ("adapter", "provider", "model", "call_type", "free_tier_eligibility",
+                      "free_tier_confirmation", "quota_state", "retry_count", "latency_ms",
+                      "status", "fallback_used", "sanitised_error"):
+            self.assertIn(field, trace)
+        self.assertEqual(trace["call_type"], "live")
+
+    def test_bounded_call_success_after_transient_timeout(self):
+        calls = []
+
+        def operation():
+            calls.append(1)
+            if len(calls) < 3:
+                raise requests.Timeout("read timed out")
+            return "ok"
+
+        result, trace = bounded_call("groq_text", operation, sleep=lambda _: None, clock=lambda: len(calls))
+        self.assertEqual(result, "ok")
+        self.assertEqual(trace["status"], "success")
+        self.assertEqual(trace["retry_count"], 2)
+        self.assertEqual(trace["quota_state"], "ok")
+        self.assertEqual(trace["call_type"], "mocked")
+
+    def test_bounded_call_stops_on_quota_without_retry(self):
+        calls = []
+
+        def operation():
+            calls.append(1)
+            raise ProviderCallError("quota_exhausted", "HTTP 403: Daily limit for inference exceeded", 403)
+
+        with self.assertRaises(ProviderCallError) as raised:
+            bounded_call("cloudflare_klein", operation, sleep=lambda _: None)
+        self.assertEqual(raised.exception.category, "quota_exhausted")
+        self.assertEqual(len(calls), 1)
+
+    def test_bounded_call_does_not_retry_invalid_credential(self):
+        calls = []
+
+        def operation():
+            calls.append(1)
+            raise ProviderCallError("invalid_credential", "HTTP 401: invalid api key", 401)
+
+        with self.assertRaises(ProviderCallError):
+            bounded_call("gemini_text", operation, sleep=lambda _: None)
+        self.assertEqual(len(calls), 1)
+
+    def test_fallback_success_across_free_cloudflare_models(self):
+        env = {
+            "ENABLE_CLOUDFLARE_IMAGE_GENERATION": "true",
+            "CLOUDFLARE_FREE_PLAN_CONFIRMED": "yes",
+            "CLOUDFLARE_ACCOUNT_ID": "account",
+            "CLOUDFLARE_API_TOKEN": "token",
+            "CLOUDFLARE_MAX_IMAGES_PER_RUN": "5",
+        }
+        operations = {
+            "cloudflare_klein": lambda: (_ for _ in ()).throw(
+                ProviderCallError("outage", "HTTP 503: upstream unavailable", 503)
+            ),
+            "cloudflare_schnell": lambda: "legacy-image",
+        }
+        result, traces = run_with_fallback(
+            "image", operations, environ=env, sleep=lambda _: None, clock=lambda: 0.0
+        )
+        self.assertEqual(result, "legacy-image")
+        self.assertEqual(len(traces), 2)
+        self.assertEqual(traces[0]["status"], "failure")
+        self.assertEqual(traces[1]["status"], "success")
+        self.assertTrue(traces[1]["fallback_used"])
+        self.assertEqual(traces[1]["model"], "@cf/black-forest-labs/flux-1-schnell")
+
+    def test_fallback_exhaustion_on_shared_quota_is_visible(self):
+        env = {
+            "ENABLE_CLOUDFLARE_IMAGE_GENERATION": "true",
+            "CLOUDFLARE_FREE_PLAN_CONFIRMED": "yes",
+            "CLOUDFLARE_ACCOUNT_ID": "account",
+            "CLOUDFLARE_API_TOKEN": "token",
+        }
+        operations = {
+            key: (lambda: (_ for _ in ()).throw(
+                ProviderCallError("quota_exhausted", "HTTP 403: Daily quota exhausted", 403)
+            )) for key in ("cloudflare_klein", "cloudflare_schnell")
+        }
+        with self.assertRaisesRegex(ProviderExhaustedError, "No eligible free image provider"):
+            run_with_fallback("image", operations, environ=env)
+
+    def test_terminal_credential_error_stops_fallback(self):
+        env = {
+            "ENABLE_CLOUDFLARE_IMAGE_GENERATION": "true",
+            "CLOUDFLARE_FREE_PLAN_CONFIRMED": "yes",
+            "CLOUDFLARE_ACCOUNT_ID": "account",
+            "CLOUDFLARE_API_TOKEN": "token",
+        }
+        operations = {
+            "cloudflare_klein": lambda: (_ for _ in ()).throw(
+                ProviderCallError("invalid_credential", "HTTP 401: invalid token", 401)
+            ),
+            "cloudflare_schnell": lambda: "should-not-run",
+        }
+        with self.assertRaisesRegex(ProviderExhaustedError, "Stopped image fallback on invalid_credential"):
+            run_with_fallback("image", operations, environ=env, sleep=lambda _: None)
+
+    def test_no_cross_capability_substitution_on_voice_exhaustion(self):
+        operations = {
+            "edge_tts": lambda: (_ for _ in ()).throw(
+                ProviderCallError("rate_limited", "HTTP 429: too many requests", 429)
+            ),
+            "cloudflare_klein": lambda: "wrong-capability-image",
+        }
+        with self.assertRaisesRegex(ProviderExhaustedError, "No eligible free voice provider"):
+            run_with_fallback("voice", operations, environ={}, sleep=lambda _: None, clock=lambda: 0.0)
+
+    def test_configuration_audit_is_redacted_and_reports_gates(self):
+        env = {
+            "GEMINI_API_KEY": "secret-gemini", "GROQ_API_KEY": "secret-groq",
+            "ENABLE_CLOUDFLARE_IMAGE_GENERATION": "true",
+            "CLOUDFLARE_FREE_PLAN_CONFIRMED": "yes",
+            "CLOUDFLARE_ACCOUNT_ID": "secret-account", "CLOUDFLARE_API_TOKEN": "secret-token",
+            "CLOUDFLARE_MAX_IMAGES_PER_RUN": "5",
+            "AGNES_VIDEO_FREE_PRICE_CONFIRMED": "no",
+        }
+        audit = configuration_audit(env)
+        self.assertTrue(audit["no_paid_fallback"])
+        self.assertFalse(audit["publishing_connected"])
+        self.assertTrue(audit["adapters"]["cloudflare_klein"]["available"])
+        self.assertFalse(audit["adapters"]["agnes_video"]["available"])
+        self.assertEqual(audit["adapters"]["telegram_publish"]["availability_reason"], "publishing_not_authorised")
+        self.assertNotIn("secret-gemini", str(audit))
+        self.assertNotIn("secret-token", str(audit))
+        self.assertTrue(all(
+            isinstance(flag, bool)
+            for flags in audit["adapters"].values()
+            for flag in flags["credential_names_present"].values()
+        ))
+
+    def test_live_smoke_probes_label_mocks_and_skipped_adapters(self, ):
+        import tempfile
+        from pathlib import Path
+
+        session = Mock()
+        models = Mock(status_code=200)
+        models.json.return_value = {
+            "models": [{"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]}],
+            "data": [{"id": "openai/gpt-oss-120b", "active": True}],
+        }
+        session.get.return_value = models
+        env = {
+            "GEMINI_API_KEY": "key", "GROQ_API_KEY": "key",
+            "ENABLE_CLOUDFLARE_IMAGE_GENERATION": "false",
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            report = live_smoke_probes(Path(folder), environ=env, session=session, sleep=lambda _: None)
+        traces = {item["adapter"]: item for item in report["traces"]}
+        self.assertEqual(traces["gemini_text"]["call_type"], "live")
+        self.assertEqual(traces["groq_text"]["call_type"], "live")
+        self.assertEqual(traces["edge_tts"]["call_type"], "live")
+        self.assertEqual(traces["ffmpeg_audio"]["call_type"], "live")
+        self.assertEqual(traces["cloudflare_klein"]["call_type"], "skipped")
+        self.assertEqual(traces["agnes_video"]["call_type"], "skipped")
+        self.assertEqual(traces["gemini_image"]["call_type"], "skipped")
+        self.assertEqual(traces["telegram_publish"]["call_type"], "skipped")
+        self.assertFalse(report["publishing_connected"])
+        self.assertFalse(report["secrets_exposed"])
+
+
+if __name__ == "__main__":
+    unittest.main()
