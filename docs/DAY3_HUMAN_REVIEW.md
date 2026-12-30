@@ -45,3 +45,10 @@ Review must be completed by a human. Review metadata is not an automated legal c
 Pillar averages are calculated per metric using only confirmed publication
 entries that actually recorded that metric. Missing values are not treated as
 zero and do not dilute an observed average.
+
+
+### Campaign validation hardening
+The campaign validator requires an explicit start date, derives each of the 30
+calendar dates, and rejects conflicting supplied dates. Copy maps must contain
+text values; malformed pillar and platform types are rejected as validation
+errors rather than leaking Python type errors.
