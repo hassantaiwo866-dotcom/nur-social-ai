@@ -41,9 +41,11 @@ def _validate_date(value: Any, field: str) -> str | None:
     if not isinstance(value, str):
         raise ValueError(f"{field} must use YYYY-MM-DD.")
     try:
-        date.fromisoformat(value)
+        parsed = date.fromisoformat(value)
     except ValueError:
         raise ValueError(f"{field} is not a valid calendar date.") from None
+    if parsed.isoformat() != value:
+        raise ValueError(f"{field} must use the exact YYYY-MM-DD format.")
     return value
 
 
@@ -58,6 +60,14 @@ def build_result_entry(*, topic: str, status: str,
     if status not in RESULT_STATUSES:
         raise ValueError("Result status must be not_published, manual_publish_confirmed or manual_publish_failed.")
     clean_topic = _clean_text(topic, "topic", 120)
+    clean_published_on = _validate_date(published_on, "published_on")
+    if status == "manual_publish_confirmed":
+        if clean_published_on is None:
+            raise ValueError("published_on is required for a confirmed publication.")
+        if not platforms:
+            raise ValueError("At least one platform is required for a confirmed publication.")
+    elif clean_published_on is not None or metrics:
+        raise ValueError("Publication date and metrics are only valid for a confirmed publication.")
     if campaign_day is not None:
         if not isinstance(campaign_day, int) or isinstance(campaign_day, bool) or not 1 <= campaign_day <= 30:
             raise ValueError("campaign_day must be an integer from 1 to 30.")
@@ -79,9 +89,9 @@ def build_result_entry(*, topic: str, status: str,
         for key, value in metrics.items():
             if key not in METRIC_KEYS:
                 raise ValueError(f"Unsupported operator-entered metric: {key}")
-            if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value < 0:
-                raise ValueError(f"{key} must be a finite non-negative number.")
-            clean_metrics[key] = int(value)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError(f"{key} must be a non-negative whole number.")
+            clean_metrics[key] = value
     return {
         "recorded_at": utc_now(),
         "topic": clean_topic,
@@ -89,7 +99,7 @@ def build_result_entry(*, topic: str, status: str,
         "pillar": pillar,
         "platforms": clean_platforms,
         "status": status,
-        "published_on": _validate_date(published_on, "published_on"),
+        "published_on": clean_published_on,
         "metrics": clean_metrics,
         "metrics_source": "operator_entered" if clean_metrics else None,
         "notes": _clean_text(notes, "notes", 500, optional=True),
