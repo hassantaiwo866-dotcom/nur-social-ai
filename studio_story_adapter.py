@@ -84,7 +84,7 @@ def build_python_plan(blueprint: dict[str, Any]) -> dict[str, Any]:
     captions = " ".join(scene["voiceover"] for scene in converted)
     result = {
         "topic_slug": slug,
-        "pillar_label": "AI-DIRECTED NŪR CAMPAIGN",
+        "pillar_label": "AI-DIRECTED Nūr CAMPAIGN",
         "graphic": {
             "theme": "dark_forest",
             "headline": title,

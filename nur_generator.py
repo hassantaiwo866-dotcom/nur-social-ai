@@ -650,6 +650,7 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
             if incoming_rulebook.get(key):
                 plan["rulebook"][key] = incoming_rulebook[key]
         if founder_directed:
+            plan["pillar_label"] = enforce_wordmark(plan["pillar_label"])
             plan["rulebook"]["pillar_label"] = plan["pillar_label"]
         return plan
 

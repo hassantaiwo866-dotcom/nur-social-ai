@@ -116,7 +116,9 @@ class StudioStoryAdapterTests(unittest.TestCase):
                 validated = nur_generator.generate_editorial_plan({}, [])
         self.assertEqual(validated["rulebook"]["author_provider"], "gemini")
         self.assertEqual(validated["rulebook"]["pillar"], "founder_directed")
-        self.assertEqual(validated["pillar_label"], "AI-DIRECTED NŪR CAMPAIGN")
+        self.assertEqual(validated["pillar_label"], "AI-DIRECTED Nūr CAMPAIGN")
+        self.assertEqual(validated["rulebook"]["pillar_label"], "AI-DIRECTED Nūr CAMPAIGN")
+        self.assertNotIn("NŪR", json.dumps(validated, ensure_ascii=False))
         critique.assert_called_once()
         self.assertEqual(critique.call_args.kwargs["author_provider"], "gemini")
 
