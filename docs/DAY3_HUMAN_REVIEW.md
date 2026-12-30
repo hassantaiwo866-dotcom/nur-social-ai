@@ -39,3 +39,9 @@ change automatically; insufficient data always returns `insufficient_data`.
 
 ## Safeguards
 Review must be completed by a human. Review metadata is not an automated legal clearance, fact check, audio inspection, or approval.
+
+
+### Metric aggregation note
+Pillar averages are calculated per metric using only confirmed publication
+entries that actually recorded that metric. Missing values are not treated as
+zero and do not dilute an observed average.
