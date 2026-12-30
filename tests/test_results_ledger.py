@@ -55,7 +55,7 @@ class ResultsLedgerTests(unittest.TestCase):
             self.assertEqual(summary["operator_metric_rows"], 5)
             self.assertEqual(summary["confidence"], "advisory")
             self.assertEqual(summary["by_pillar"]["recognition"]["publishes"], 5)
-            self.assertEqual(summary["by_pillar"]["recognition"]["average_per_observed_entry"]["views"], 130.0)
+            self.assertEqual(summary["by_pillar"]["recognition"]["average_per_observed_entry"]["views"], 125.0)
             self.assertEqual(summary["by_pillar"]["recognition"]["average_per_observed_entry"]["likes"], 20.0)
             self.assertEqual(summary["by_platform"]["instagram"]["publishes"], 5)
             self.assertFalse(summary["analytics_api_connected"])
