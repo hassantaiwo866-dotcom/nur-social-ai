@@ -1,0 +1,68 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from results_ledger import (
+    append_result,
+    build_result_entry,
+    load_results,
+    summarize_learning,
+)
+
+
+class ResultsLedgerTests(unittest.TestCase):
+    def test_entry_is_operator_entered_and_never_publishing_connected(self):
+        entry = build_result_entry(
+            topic="one-small-choice", status="manual_publish_confirmed",
+            campaign_day=1, pillar="recognition", platforms=["instagram", "tiktok"],
+            published_on="2027-01-01", metrics={"views": 120, "saves": 9},
+            notes="Manually checked on a phone.",
+        )
+        self.assertEqual(entry["metrics_source"], "operator_entered")
+        self.assertFalse(entry["analytics_api_connected"])
+        self.assertFalse(entry["publishing_connected"])
+        self.assertTrue(entry["rehearsal_day"])
+
+    def test_invalid_metrics_and_unknown_platforms_rejected(self):
+        with self.assertRaisesRegex(ValueError, "finite non-negative"):
+            build_result_entry(topic="t", status="manual_publish_confirmed", metrics={"views": -1})
+        with self.assertRaisesRegex(ValueError, "Unsupported result platform"):
+            build_result_entry(topic="t", status="manual_publish_confirmed", platforms=["myspace"])
+        with self.assertRaisesRegex(ValueError, "Unknown campaign pillar"):
+            build_result_entry(topic="t", status="manual_publish_confirmed", pillar="unknown")
+
+    def test_ledger_summary_needs_human_data_before_learning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "results_ledger.jsonl"
+            empty = summarize_learning(path)
+            self.assertEqual(empty["confidence"], "insufficient_data")
+            self.assertFalse(empty["pillar_shares_changed"])
+            for day in range(1, 5):
+                append_result(path, build_result_entry(
+                    topic=f"day-{day}", status="manual_publish_confirmed",
+                    campaign_day=day, pillar="recognition", platforms=["instagram"],
+                    metrics={"views": 100 + day * 10},
+                ))
+            summary = summarize_learning(path)
+            self.assertEqual(summary["rows"], 4)
+            self.assertEqual(summary["manual_publish_confirmed"], 4)
+            self.assertEqual(summary["operator_metric_rows"], 4)
+            self.assertEqual(summary["confidence"], "advisory")
+            self.assertEqual(summary["by_pillar"]["recognition"]["publishes"], 4)
+            self.assertEqual(summary["by_platform"]["instagram"]["publishes"], 4)
+            self.assertFalse(summary["analytics_api_connected"])
+            self.assertEqual(len(load_results(path)), 4)
+
+    def test_not_published_rows_do_not_count_as_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "results_ledger.jsonl"
+            append_result(path, build_result_entry(topic="draft", status="not_published"))
+            summary = summarize_learning(path)
+            self.assertEqual(summary["rows"], 1)
+            self.assertEqual(summary["manual_publish_confirmed"], 0)
+            self.assertEqual(summary["confidence"], "insufficient_data")
+
+
+if __name__ == "__main__":
+    unittest.main()

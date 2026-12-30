@@ -22,5 +22,20 @@ A fresh checklist is added to each generated package with all items pending and 
 - needs_revision
 - rejected
 
+## Review and regeneration workflow
+`review_workflow.py` applies a human submission to `latest_post.json` and, for
+`needs_revision` or `rejected` decisions, writes a bounded regeneration request
+with the human-authored reason, failed role checks and affected areas. The new
+run must regenerate every asset as a fresh private package under the same
+strict-AI, rulebook and independent-critique gates; approved media is never
+reused as a shortcut. Approval records founder review only and leaves
+`publication_status: "not_published"`.
+
+## Results and learning
+`results_ledger.py` stores append-only, operator-entered publication outcomes in
+`results_ledger.jsonl` and prints a descriptive advisory summary. No platform
+analytics API is connected and no metrics are invented. Pillar shares do not
+change automatically; insufficient data always returns `insufficient_data`.
+
 ## Safeguards
 Review must be completed by a human. Review metadata is not an automated legal clearance, fact check, audio inspection, or approval.
