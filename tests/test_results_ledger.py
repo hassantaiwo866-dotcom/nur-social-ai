@@ -54,6 +54,30 @@ class ResultsLedgerTests(unittest.TestCase):
             self.assertFalse(summary["analytics_api_connected"])
             self.assertEqual(len(load_results(path)), 4)
 
+    def test_confirmed_publish_requires_date_and_platform(self):
+        with self.assertRaisesRegex(ValueError, "published_on is required"):
+            build_result_entry(topic="t", status="manual_publish_confirmed")
+        with self.assertRaisesRegex(ValueError, "At least one platform"):
+            build_result_entry(topic="t", status="manual_publish_confirmed",
+                               published_on="2027-01-01")
+        with self.assertRaisesRegex(ValueError, "only valid for a confirmed"):
+            build_result_entry(topic="t", status="not_published", metrics={"views": 10})
+
+    def test_metrics_must_be_non_negative_whole_numbers(self):
+        with self.assertRaisesRegex(ValueError, "whole number"):
+            build_result_entry(topic="t", status="manual_publish_confirmed",
+                               published_on="2027-01-01", platforms=["instagram"],
+                               metrics={"views": 1.5})
+        with self.assertRaisesRegex(ValueError, "whole number"):
+            build_result_entry(topic="t", status="manual_publish_confirmed",
+                               published_on="2027-01-01", platforms=["instagram"],
+                               metrics={"views": True})
+
+    def test_rejects_noncanonical_iso_date(self):
+        with self.assertRaisesRegex(ValueError, "exact YYYY-MM-DD"):
+            build_result_entry(topic="t", status="manual_publish_confirmed",
+                               published_on="2027-1-1", platforms=["instagram"])
+
     def test_not_published_rows_do_not_count_as_results(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "results_ledger.jsonl"
