@@ -135,6 +135,7 @@ def summarize_learning(ledger_path: str | Path) -> dict[str, Any]:
     by_pillar: dict[str, dict[str, Any]] = {}
     by_platform: dict[str, dict[str, Any]] = {}
     metrics_count = 0
+    metric_row_counts: dict[str, dict[str, int]] = {}
     for row in confirmed:
         pillar = row.get("pillar")
         if pillar:
@@ -149,11 +150,13 @@ def summarize_learning(ledger_path: str | Path) -> dict[str, Any]:
                 if pillar:
                     totals = by_pillar[pillar]["metric_totals"]
                     totals[key] = totals.get(key, 0) + value
+                    counts = metric_row_counts.setdefault(pillar, {})
+                    counts[key] = counts.get(key, 0) + 1
 
-    for bucket in by_pillar.values():
+    for pillar_id, bucket in by_pillar.items():
         if bucket["metric_totals"]:
-            bucket["average_per_publish"] = {
-                key: round(total / bucket["publishes"], 2)
+            bucket["average_per_observed_entry"] = {
+                key: round(total / metric_row_counts[pillar_id][key], 2)
                 for key, total in bucket["metric_totals"].items()
             }
 
