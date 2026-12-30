@@ -123,5 +123,29 @@ class StudioStoryAdapterTests(unittest.TestCase):
         self.assertEqual(critique.call_args.kwargs["author_provider"], "gemini")
 
 
+    def test_studio_plan_inputs_digest_is_deterministic_across_processes(self):
+        import json
+        import random
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import nur_generator
+
+        with tempfile.TemporaryDirectory() as directory:
+            plan_path = Path(directory) / "studio_plan.json"
+            with patch.dict("os.environ", {"NUR_STUDIO_AUTHOR_PROVIDER": "gemini"}):
+                plan_path.write_text(json.dumps(build_python_plan(sample())), encoding="utf-8")
+            config = {"GEMINI_MODEL": "", "NUR_STRICT_AI_MEDIA": "true"}
+            digests = []
+            for seed in (1, 7, 42, 99, 1234):
+                random.seed(seed)
+                with patch.dict("os.environ", {"NUR_STUDIO_PLAN_PATH": str(plan_path)}), \
+                     patch.object(nur_generator, "run_second_model_critique",
+                                  return_value={"status": "completed", "provider": "groq"}):
+                    plan = nur_generator.generate_editorial_plan({}, [])
+                digests.append(nur_generator.compute_inputs_digest(plan, config))
+            self.assertEqual(len(set(digests)), 1, f"unstable digests: {digests}")
+
+
 if __name__ == "__main__":
     unittest.main()

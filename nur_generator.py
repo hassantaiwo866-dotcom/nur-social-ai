@@ -42,7 +42,10 @@ from provider_orchestrator import (
 PROVIDER_TRACE: list[dict[str, Any]] = []
 from scene_video_provider import generate_agnes_scene_clip
 from brand_tokens import PALETTE_HEX, WORDMARK, TAGLINE
-from media_rulebook import (choose_pillar, choose_post_type, validate_content, build_rulebook_metadata)
+from media_rulebook import (
+    PILLARS, POST_TYPES, choose_pillar, choose_post_type,
+    validate_content, build_rulebook_metadata,
+)
 from timed_captions import write_combined_srt, build_production_caption_tracks
 from media_quality import burn_subtitle_track
 from human_review import build_human_review_checklist
@@ -707,6 +710,19 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
     if studio_plan_path:
         try:
             studio_plan = json.loads(Path(studio_plan_path).read_text(encoding="utf-8"))
+            # A Studio storyboard carries its own rulebook metadata. Never derive
+            # pillar shares or post type from the random editorial planner, or an
+            # identical resumed run would compute a different inputs digest.
+            studio_rulebook = (
+                studio_plan.get("rulebook") if isinstance(studio_plan.get("rulebook"), dict) else {}
+            )
+            studio_share = studio_rulebook.get("pillar_target_share_percent")
+            selected_pillar = next(
+                (dict(pillar) for pillar in PILLARS if pillar["share"] == studio_share),
+                dict(PILLARS[0]),
+            )
+            studio_post_type = studio_rulebook.get("post_type")
+            post_type = studio_post_type if studio_post_type in POST_TYPES else "short_video"
             validated = validate_plan(studio_plan)
             author_provider = (validated.get("rulebook") or {}).get("author_provider")
             if not author_provider and os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes"):
