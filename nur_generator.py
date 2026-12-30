@@ -18,6 +18,7 @@ from typing import Any
 import edge_tts
 import requests
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+from duration_policy import apply_voice_tempo, plan_voice_tempo
 from media_quality import (
     enhance_photo, render_scene_frame, render_scene_overlay, render_editorial_poster,
     join_video_segments, voice_audio_filter, VIDEO_TRANSITION_DURATION,
@@ -1273,6 +1274,48 @@ async def run_pipeline():
         update_stage(run_manifest, "graphic_render", "completed")
         save_run_manifest(manifest_path, run_manifest)
 
+        # Generate all narration once, then plan the 20-30s rulebook timeline from
+        # measured speech before rendering any segment. Speech is never clipped;
+        # infeasible scripts fail closed with a rewrite request.
+        scene_audio_paths = [
+            temp / f"voice_{index}.mp3"
+            for index in range(len(plan["video"]["scenes"]))
+        ]
+        end_audio = temp / "end_voice.mp3"
+        for index, scene in enumerate(plan["video"]["scenes"]):
+            await make_voiceover(scene["voiceover"], scene_audio_paths[index])
+        await make_voiceover(
+            "Nūr. Build the person you want to become.",
+            end_audio,
+        )
+        scene_spoken = [probe_duration(path) for path in scene_audio_paths]
+        end_spoken = probe_duration(end_audio)
+        tempo_decision = plan_voice_tempo(scene_spoken, end_spoken)
+        if not tempo_decision["feasible"]:
+            raise RuntimeError("Rulebook duration policy: " + tempo_decision["reason"])
+        if tempo_decision["adjusted"]:
+            print(
+                f"Adjusting narration tempo to {tempo_decision['tempo']:.3f}x "
+                "to meet the 20-30 second rulebook range without clipping speech."
+            )
+            for path in scene_audio_paths + [end_audio]:
+                adjusted = apply_voice_tempo(
+                    path,
+                    path.with_name(path.stem + "_tempo.mp3"),
+                    tempo_decision["tempo"],
+                )
+                adjusted.replace(path)
+            scene_spoken = [probe_duration(path) for path in scene_audio_paths]
+            end_spoken = probe_duration(end_audio)
+        run_manifest["duration_policy"] = {
+            "tempo": tempo_decision["tempo"],
+            "projected_duration": tempo_decision["projected_duration"],
+            "planned_duration": tempo_decision.get("planned_duration"),
+            "max_tempo": tempo_decision["max_tempo"],
+            "speech_clipped": False,
+        }
+        save_run_manifest(manifest_path, run_manifest)
+
         segments = []
         for index, scene in enumerate(
             plan["video"]["scenes"]
@@ -1319,9 +1362,8 @@ async def run_pipeline():
                     visual_style=plan["video"].get("visual_style", "cinematic_documentary"),
                 )
 
-            audio = temp / f"voice_{index}.mp3"
-            await make_voiceover(scene["voiceover"], audio)
-            voice_duration = probe_duration(audio)
+            audio = scene_audio_paths[index]
+            voice_duration = scene_spoken[index]
             duration = voice_duration + 0.6
             segment = temp / f"segment_{index}.mp4"
             agnes_clip = None
@@ -1368,14 +1410,7 @@ async def run_pipeline():
             temp / "end_card.jpg"
         )
 
-        end_audio = temp / "end_voice.mp3"
-
-        await make_voiceover(
-            "Nūr. Build the person you want to become.",
-            end_audio,
-        )
-
-        end_duration = probe_duration(end_audio) + 1.2
+        end_duration = end_spoken + 1.2
 
         end_segment = temp / "end_segment.mp4"
 

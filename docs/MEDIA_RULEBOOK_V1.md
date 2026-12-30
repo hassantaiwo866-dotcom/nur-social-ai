@@ -17,7 +17,10 @@ The first-audience assumptions are adults aged 18–35, Nigeria, English, Instag
 - Timed SRT captions are generated in 3–7-word cues, proportionally timed to narration, combined across scenes/end card and burned into the MP4. They are not speech-recognition word timings and require audio review.
 - Human review has six 1–5 criteria, 24/30 minimum, no criterion below 3, hard-rule confirmation, AI-disclosure confirmation, four role-specific check groups and rejection/revision reasons.
 - `review_submission.py` validates a supplied JSON review and records the verdict in the private package. This is a command-line process, not an in-Studio review interface.
-- Technical visual checks cover file integrity, portrait dimensions/resolution and extreme exposure. They do not reliably detect fused fingers, warped screens, face/wardrobe drift, unsafe context or story-to-image mismatch.
+- Technical visual checks cover file integrity, portrait dimensions/resolution, 20–30 second duration and extreme exposure. They do not reliably detect fused fingers, warped screens, face/wardrobe drift, unsafe context or story-to-image mismatch.
+- `duration_policy.py` measures generated narration and applies bounded `atempo` (≤1.25×) so the joined export stays within 20–30 seconds without clipping speech. Scripts that cannot fit inside that bound fail closed with a rewrite request.
+- `campaign_plan.py` imports and validates a 30-day calendar against rulebook pillar shares, post types, platforms, dates and copy gates. It is offline and creates no scheduled jobs.
+- `platform_packaging.py` prepares manual handoff drafts for TikTok, Instagram, YouTube Shorts, Facebook, LinkedIn and Reddit, including caption limits, hashtag caps, AI-disclosure text and safe-zone notes. Reddit is always manual, with no API posting or automation.
 - Private review package only. No social publishing or scheduling is connected.
 
 ## Current production constraints
@@ -25,13 +28,12 @@ The first-audience assumptions are adults aged 18–35, Nigeria, English, Instag
 - Cloudflare Workers AI Free-plan opt-in and five-image ceiling remain unchanged.
 - Strict AI media mode fails closed; no stock or local-art substitution is introduced.
 - FFmpeg adds motion to still images. This is not full AI-motion video.
-- The Creative Director can target 20, 25 or 30 seconds, but the final duration is not yet guaranteed by a verified post-render duration gate.
+- The Creative Director can target 20, 25 or 30 seconds; the measured-speech tempo policy must still keep the rendered export inside the 20–30 second gate, and an infeasible script stops production.
 
 ## Not yet implemented or not guaranteed
 - Six independently generated images plus an end card. This conflicts with the current five-image limit and needs a compliant asset strategy first.
-- Guaranteed 20–30-second final exports across variable voiceover durations.
 - Speech-recognition word-level caption alignment.
-- Automated semantic visual inspection, anatomy validation, continuity verification and platform-safe-zone detection.
+- Automated semantic visual inspection, anatomy validation, continuity verification and platform-safe-zone detection. Packaging emits safe-zone notes for human checking; it does not measure overlay positions.
 - Commercial music sourcing and licence verification.
 - Embedded Studio review interface and one-click approval submission.
 - Platform-native AI label application; publishing is not connected.
