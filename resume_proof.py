@@ -26,16 +26,27 @@ ROOT = Path(__file__).resolve().parent
 REQUIRED_CHECKPOINTS = ("character_reference_raw", "scene_0")
 
 
+def _locate_checkpoint_artifact(media_dir: Path, name: str) -> Path | None:
+    """Checkpoint records store basenames; scene images live in subdirectories."""
+    if not name:
+        return None
+    direct = media_dir / name
+    if direct.is_file():
+        return direct
+    matches = sorted(path for path in media_dir.rglob(name) if path.is_file())
+    return matches[0] if matches else None
+
+
 def _checkpoint_ready(checkpoint_path: Path, media_dir: Path) -> tuple[bool, list[str]]:
     state = load_checkpoint(checkpoint_path)
     artifacts = state.get("artifacts", {})
     present: list[str] = []
     for key in REQUIRED_CHECKPOINTS:
         record = artifacts.get(key)
-        target = media_dir / str(record.get("path", "")) if isinstance(record, dict) else None
+        target = _locate_checkpoint_artifact(media_dir, str(record.get("path", ""))) if isinstance(record, dict) else None
         if (
             isinstance(record, dict) and record.get("sha256") and target is not None
-            and target.is_file() and file_sha256(target) == record["sha256"]
+            and file_sha256(target) == record["sha256"]
         ):
             present.append(key)
     return len(present) == len(REQUIRED_CHECKPOINTS), present
@@ -102,7 +113,7 @@ def run_resume_proof(
             ready, present = _checkpoint_ready(checkpoint, media_dir)
             if ready or first.poll() is not None:
                 break
-            time.sleep(0.5)
+            time.sleep(0.25)
         # Re-check immediately after the loop: checkpoints can be written just
         # before the process exits, and a stale poll result must never hide them.
         ready, present = _checkpoint_ready(checkpoint, media_dir)

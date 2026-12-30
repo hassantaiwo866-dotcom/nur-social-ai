@@ -29,6 +29,23 @@ class ResumeProofTests(unittest.TestCase):
             ready, _ = resume_proof._checkpoint_ready(checkpoint, media)
             self.assertFalse(ready)
 
+    def test_checkpoint_ready_finds_scene_artifacts_in_nested_workspace(self):
+        with tempfile.TemporaryDirectory() as folder:
+            media = Path(folder)
+            scenes = media / "story_scenes"
+            scenes.mkdir()
+            checkpoint = media / "checkpoint.json"
+            ref = media / "character_reference_raw.png"
+            scene = scenes / "scene_0.jpg"
+            ref.write_bytes(b"ref")
+            scene.write_bytes(b"scene")
+            checkpoint_record(checkpoint, "character_reference_raw", ref, inputs_digest="abc")
+            self.assertFalse(resume_proof._checkpoint_ready(checkpoint, media)[0])
+            checkpoint_record(checkpoint, "scene_0", scene, inputs_digest="abc")
+            ready, present = resume_proof._checkpoint_ready(checkpoint, media)
+            self.assertTrue(ready)
+            self.assertEqual(present, ["character_reference_raw", "scene_0"])
+
     def test_resume_proof_verifies_reused_artifacts_and_qa(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

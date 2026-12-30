@@ -322,6 +322,7 @@ jobs:
           data = json.loads(raw.decode('utf-8'))
           if not isinstance(data, list) or len(data) != 30:
               raise SystemExit('Supplied founder plan must contain 30 records')
+          pathlib.Path('output').mkdir(parents=True, exist_ok=True)
           pathlib.Path('output/actual_plan.json').write_bytes(raw)
           print('plan_sha256=', digest, 'days=', len(data))
           "

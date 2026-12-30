@@ -339,6 +339,46 @@ class ProviderOrchestratorTests(unittest.TestCase):
         self.assertEqual(chain["traces"][0]["retry_count"], 2)
         self.assertEqual(chain["traces"][1]["status"], "success")
 
+    def test_telegram_review_probe_is_live_only_when_configured_and_hides_secrets(self):
+        import tempfile
+        from pathlib import Path
+        from provider_orchestrator import _probe_telegram_review
+        session = Mock()
+        get_me = Mock(status_code=200, text="{}")
+        get_me.json.return_value = {"ok": True, "result": {"username": "nur_private_review_bot"}}
+        sent = Mock(status_code=200, text="{}")
+        sent.json.return_value = {"ok": True, "result": {"message_id": 42}}
+        session.get.return_value = get_me
+        session.post.return_value = sent
+        env = {"TELEGRAM_BOT_TOKEN": "secret-bot-token", "TELEGRAM_REVIEW_CHAT_ID": "-100123"}
+        model, details = _probe_telegram_review(session=session, environ=env)
+        self.assertIn("private review", model)
+        self.assertTrue(details["send_verified"])
+        self.assertFalse(details["receive_verified_by_operator"])
+        self.assertFalse(details["publishing_connected"])
+        self.assertNotIn("secret-bot-token", str(details))
+        self.assertEqual(session.post.call_count, 1)
+
+        with tempfile.TemporaryDirectory() as folder, \
+             patch("provider_orchestrator._probe_edge_tts", return_value=("en-GB-RyanNeural", {})), \
+             patch("provider_orchestrator._probe_ffmpeg_local", return_value=("local_ambient_sound", {})):
+            skipped_report = live_smoke_probes(
+                Path(folder), environ={"GEMINI_API_KEY": "", "GROQ_API_KEY": ""},
+                session=session, include_image_generation=False, sleep=lambda _: None,
+            )
+            live_report = live_smoke_probes(
+                Path(folder), environ=env,
+                session=session, include_image_generation=False, sleep=lambda _: None,
+            )
+        skipped = next(item for item in skipped_report["traces"] if item["adapter"] == "telegram_review")
+        self.assertEqual(skipped["call_type"], "skipped")
+        self.assertEqual(skipped["skipped_reason"], "missing_credential:TELEGRAM_BOT_TOKEN")
+        live_trace = next(item for item in live_report["traces"] if item["adapter"] == "telegram_review")
+        self.assertEqual(live_trace["call_type"], "live")
+        self.assertEqual(live_trace["status"], "success")
+        self.assertFalse(live_report["secrets_exposed"])
+        self.assertNotIn("secret-bot-token", str(live_report))
+
     def test_simulated_fallback_paths_are_labelled_and_preserve_failure_traces(self):
         sim = simulate_fallback_paths()
         self.assertEqual(sim["live_calls"], 0)

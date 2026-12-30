@@ -601,6 +601,50 @@ def _probe_ffmpeg_local(destination: str | Path) -> tuple[str, dict[str, Any]]:
     return "local_ambient_sound", {"audio_path": str(destination), "bytes": destination.stat().st_size}
 
 
+def _probe_telegram_review(session=requests, environ=None) -> tuple[str, dict[str, Any]]:
+    """One authenticated private-review send check; never publishes or logs secrets."""
+    env = os.environ if environ is None else environ
+    available, reason = adapter_available("telegram_review", env)
+    if not available:
+        raise ProviderCallError("policy", f"Telegram review not enabled: {reason}")
+    token = str(env.get("TELEGRAM_BOT_TOKEN", "") or "").strip()
+    chat_id = str(env.get("TELEGRAM_REVIEW_CHAT_ID", "") or "").strip()
+    api = "https://api.telegram.org"
+
+    def checked(response: Any) -> Any:
+        try:
+            response.text = str(response.text).replace(token, "[redacted]")
+        except Exception:
+            pass
+        return raise_for_provider_response(response)
+
+    try:
+        identity = checked(session.get(f"{api}/bot{token}/getMe", timeout=(10, 20))).json()
+        sent = checked(session.post(
+            f"{api}/bot{token}/sendMessage",
+            json={
+                "chat_id": chat_id,
+                "text": "Nūr private review transport check — no content, no publishing.",
+            },
+            timeout=(10, 20),
+        )).json()
+    except requests.RequestException as error:
+        raise ProviderCallError(
+            "outage", f"Telegram review transport request failed: {type(error).__name__}",
+        ) from None
+    if not isinstance(sent, dict) or not sent.get("ok") or not (sent.get("result") or {}).get("message_id"):
+        raise ProviderCallError("validation", "Telegram review send did not return a message ID.")
+    bot_username = ((identity.get("result") or {}).get("username")
+                    if isinstance(identity, dict) else None)
+    return "Telegram Bot API private review message", {
+        "send_verified": True,
+        "receive_verified_by_operator": False,
+        "bot_username": bot_username,
+        "chat_scope": "private_review_only",
+        "publishing_connected": False,
+    }
+
+
 def live_smoke_probes(
     workdir: str | Path,
     *,
@@ -651,7 +695,7 @@ def live_smoke_probes(
         except ProviderCallError as error:
             trace = _trace_from_failure(key, error, live=live)
             report["traces"].append(trace)
-            if live and key in ("gemini_text", "groq_text"):
+            if live:
                 report["status"] = "partial"
             return
         trace = new_trace(key, live=live)
@@ -689,7 +733,10 @@ def live_smoke_probes(
     add("commons_photo", live=False, reason="stock_off_by_default")
     add("local_illustration", live=False, reason="not_used_in_strict_ai_mode")
     add("gemini_image", live=False, reason="paid_mode_excluded_from_free_only")
-    add("telegram_review", live=False, reason="private_review_transport_not_probed")
+    review_available, review_reason = adapter_available("telegram_review", env)
+    add("telegram_review", live=review_available,
+        reason=None if review_available else review_reason,
+        call=lambda: _probe_telegram_review(session=session, environ=env))
     add("telegram_publish", live=False, reason="publishing_disabled_without_founder_authorisation")
     if include_fallback_chain:
         try:
