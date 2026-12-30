@@ -86,6 +86,53 @@ class OriginalStoryPolicyTests(unittest.TestCase):
     def test_identity_conflict_helper_accepts_neutral_action(self):
         self.assertIsNone(find_character_identity_conflict("The lead puts his phone away."))
 
+    def test_negative_constraints_do_not_trigger_identity_false_positive(self):
+        prompts = (
+            "Medium close-up of the recurring adult male lead at a desk. "
+            "Negative constraints: no other people, no woman, no text, no logos.",
+            "No woman should appear beside the lead. Only the recurring adult man is present.",
+            "Do not show her face; the recurring lead writes in a notebook.",
+            "Avoid another character, no girls, no female lead, no watermarks.",
+        )
+        for prompt in prompts:
+            with self.subTest(prompt=prompt[:60]):
+                self.assertIsNone(find_character_identity_conflict(prompt))
+
+    def test_production_vocabulary_is_not_mistaken_for_a_second_character(self):
+        prompts = (
+            "The lead stands near Natural window light and opens a notebook.",
+            "Lighting is soft and directional. The lead pauses beside the desk.",
+            "Camera is eye level. Wardrobe is consistent across the story.",
+        )
+        for prompt in prompts:
+            with self.subTest(prompt=prompt[:60]):
+                self.assertIsNone(find_character_identity_conflict(prompt))
+
+    def test_genuine_second_character_is_still_rejected(self):
+        prompts = (
+            "The lead stands beside a woman in a red coat.",
+            "She opens a notebook beside the lead.",
+            "Named Maya enters the room.",
+            "Nadia is standing by the window.",
+        )
+        for prompt in prompts:
+            with self.subTest(prompt=prompt[:60]):
+                self.assertRegex(
+                    find_character_identity_conflict(prompt) or "",
+                    "conflicting character identity",
+                )
+
+    def test_wardrobe_variants_are_normalized_even_when_canonical_brief_is_present(self):
+        prompt = (
+            f"{CHARACTER_DESCRIPTION} Scene action: "
+            "The lead wears a navy-blue linen shirt while writing at a desk."
+        )
+        result = apply_original_story_policy({"scenes": [{"image_prompt": prompt}]})
+        final = result["scenes"][0]["image_prompt"]
+        self.assertIn(CHARACTER_DESCRIPTION, final)
+        self.assertNotIn("navy-blue linen shirt", final)
+        self.assertIn("wearing the established canonical outfit", final)
+
     def test_invalid_video_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "video must be an object"):
             apply_original_story_policy(None)

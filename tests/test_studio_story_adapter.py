@@ -1,7 +1,7 @@
 import unittest
 
 from studio_story_adapter import build_python_plan
-from story_mode import CHARACTER_DESCRIPTION
+from story_mode import CHARACTER_DESCRIPTION, apply_original_story_policy
 
 
 def sample():
@@ -77,6 +77,27 @@ class StudioStoryAdapterTests(unittest.TestCase):
         with patch.dict("os.environ", {"NUR_STUDIO_AUTHOR_PROVIDER": "groq"}):
             plan = build_python_plan(sample())
         self.assertEqual(plan["rulebook"]["author_provider"], "groq")
+
+    def test_storyboard_negative_constraints_pass_production_validation(self):
+        blueprint = sample()
+        blueprint["scenes"][0]["image_prompt"] = (
+            "Medium close-up of the recurring adult male lead at a desk, "
+            "natural window light, 50mm lens, cinematic documentary realism. "
+            "Negative constraints: no other people, no woman, no text, no logos, "
+            "no watermarks."
+        )
+        plan = build_python_plan(blueprint)
+        validated = apply_original_story_policy(plan["video"])
+        self.assertEqual(len(validated["scenes"]), 4)
+
+    def test_storyboard_second_protagonist_still_fails_production_validation(self):
+        blueprint = sample()
+        blueprint["scenes"][1]["image_prompt"] = (
+            "The recurring adult male lead stands beside Ada, who writes in a notebook."
+        )
+        plan = build_python_plan(blueprint)
+        with self.assertRaisesRegex(ValueError, "conflicting character identity"):
+            apply_original_story_policy(plan["video"])
 
 
 if __name__ == "__main__":

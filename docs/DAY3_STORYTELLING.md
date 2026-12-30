@@ -30,6 +30,7 @@ Prompt and local validation enforce story structure and scene direction. Unit te
 ## Character and audio consistency hardening
 
 - Original-character prompts are checked for contradictory gendered subjects and named second protagonists before media generation. Conflicting prompts fail validation rather than being silently merged with the canonical lead description.
+- The identity check ignores explicit exclusion instructions (`Negative constraints: no other people, no woman`, `Do not show her face`, `Avoid another character`) and production-direction vocabulary (`near Natural window light`, `Lighting is soft`) so compliant AI Director storyboards do not produce false character-identity failures. Genuine positive second-character mentions still fail closed.
 - The generation brief explicitly requires one unnamed recurring adult male lead across all four scenes.
 - Every scene carries separate foreground sound-effect and ambient-sound directions. Missing or explicit `none` audio directions fail structural validation.
 - The independent editorial critic receives character identity, character direction, camera/movement, foreground sound and ambient sound fields, and is instructed to inspect continuity and audio completeness.
@@ -45,7 +46,7 @@ Prompt and local validation enforce story structure and scene direction. Unit te
 
 ## Wardrobe and on-screen copy consistency
 
-- The recurring lead's canonical outfit is defined once in `story_mode.py`. Provider-authored wardrobe clauses are normalised so they cannot introduce a second colour or garment variant alongside the canonical outfit.
+- The recurring lead's canonical outfit is defined once in `story_mode.py`. Provider-authored wardrobe clauses are normalised so they cannot introduce a second colour or garment variant alongside the canonical outfit, including when the canonical character bible is embedded in the same prompt.
 - Each scene's on-screen text is derived as a concise verbatim excerpt from that scene's voiceover before independent critique. This removes paraphrase drift between spoken and displayed copy.
 - The production plan normalizer derives each scene's on-screen text as a concise verbatim excerpt from its voiceover before story-format validation and independent critique. Unit tests cover the transformation and preserve existing story-format validation behavior.
 - These deterministic text checks do not prove that generated images visually preserve the outfit; human review of the four images remains required.
