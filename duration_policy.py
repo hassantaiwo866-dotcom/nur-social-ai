@@ -120,8 +120,8 @@ def plan_voice_tempo(
 def apply_voice_tempo(source: str | Path, destination: str | Path, tempo: float) -> Path:
     """Write a tempo-adjusted copy of spoken audio without truncating speech."""
     tempo = float(tempo)
-    if not math.isfinite(tempo) or not 0.5 <= tempo <= 2.0:
-        raise ValueError("Voice tempo must be between 0.5 and 2.0.")
+    if not math.isfinite(tempo) or not 0.9 <= tempo <= MAX_SPEEDUP:
+        raise ValueError(f"Voice tempo must be between 0.9 and {MAX_SPEEDUP:.2f}.")
     output = Path(destination)
     output.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
