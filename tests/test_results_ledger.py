@@ -26,11 +26,11 @@ class ResultsLedgerTests(unittest.TestCase):
 
     def test_invalid_metrics_and_unknown_platforms_rejected(self):
         with self.assertRaisesRegex(ValueError, "finite non-negative"):
-            build_result_entry(topic="t", status="manual_publish_confirmed", metrics={"views": -1})
+            build_result_entry(topic="t", status="manual_publish_confirmed", published_on="2027-01-01", platforms=["instagram"], metrics={"views": -1})
         with self.assertRaisesRegex(ValueError, "Unsupported result platform"):
-            build_result_entry(topic="t", status="manual_publish_confirmed", platforms=["myspace"])
+            build_result_entry(topic="t", status="manual_publish_confirmed", published_on="2027-01-01", platforms=["myspace"])
         with self.assertRaisesRegex(ValueError, "Unknown campaign pillar"):
-            build_result_entry(topic="t", status="manual_publish_confirmed", pillar="unknown")
+            build_result_entry(topic="t", status="manual_publish_confirmed", published_on="2027-01-01", platforms=["instagram"], pillar="unknown")
 
     def test_ledger_summary_needs_human_data_before_learning(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -42,7 +42,7 @@ class ResultsLedgerTests(unittest.TestCase):
                 append_result(path, build_result_entry(
                     topic=f"day-{day}", status="manual_publish_confirmed",
                     campaign_day=day, pillar="recognition", platforms=["instagram"],
-                    metrics={"views": 100 + day * 10},
+                    published_on=f"2027-01-0{day}", metrics={"views": 100 + day * 10},
                 ))
             summary = summarize_learning(path)
             self.assertEqual(summary["rows"], 4)
@@ -74,7 +74,7 @@ class ResultsLedgerTests(unittest.TestCase):
                                metrics={"views": True})
 
     def test_rejects_noncanonical_iso_date(self):
-        with self.assertRaisesRegex(ValueError, "exact YYYY-MM-DD"):
+        with self.assertRaisesRegex(ValueError, "valid calendar date"):
             build_result_entry(topic="t", status="manual_publish_confirmed",
                                published_on="2027-1-1", platforms=["instagram"])
 
