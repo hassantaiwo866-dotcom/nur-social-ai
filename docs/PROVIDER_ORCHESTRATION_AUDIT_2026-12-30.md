@@ -1,0 +1,78 @@
+# Provider orchestration — Lane A audit (30 December 2026)
+
+Status: initial source review; implementation acceptance not granted.
+Reviewed implementation ref: `build/full-system-readiness-2026-12-31`
+Reviewed commit: `bfdf3164c5b81c324b9d90b27b38bd780be9bd95`
+Reviewed CI run: `52793894844` — `python-checks` succeeded (compile all Python sources + complete unit test suite). This is not a live production run.
+
+## 1. What is present
+
+- `provider_orchestrator.py` registers provider adapters, capability-specific fallback chains, configuration audit, sanitised traces, bounded retry logic and live smoke-probe entry points.
+- Registered adapters include Gemini/Groq text; Cloudflare FLUX.2 Klein and legacy FLUX.1 Schnell; Gemini image (explicitly excluded from free-only chain); Pixabay and Wikimedia stock sources; deterministic local illustration; Agnes video; FFmpeg motion/audio; Edge TTS; Telegram review and Telegram publishing.
+- Fallback declarations are capability-scoped: text Gemini → Groq; image Cloudflare Klein → Cloudflare Schnell; motion Agnes Flash → FFmpeg still-motion; voice Edge TTS; audio assembly FFmpeg.
+- The Studio production workflow adds a provider smoke step and attaches its report to the private production artifact.
+- The latest CI run passed compilation and unit tests. Tests for the provider module use mocks for fallback/error scenarios.
+
+## 2. Blocking findings — do not mark provider orchestration complete
+
+### P0 — The smoke step does not prove real AI inference
+- `_probe_gemini_text` and `_probe_groq_text` call model-catalogue endpoints and discover a model. They do not submit an actual prompt for generation or critique.
+- The workflow step therefore proves authenticated catalogue access, not that the model can generate Nūr content under the account's current free allowance.
+- Required: one minimal real inference call per configured free text provider, with output discarded or safely redacted, model recorded, no secret logging, and explicit free-tier/account-billing confirmation left as an operator-side dependency.
+
+### P0 — Cloudflare image is explicitly skipped in the new smoke workflow
+- The workflow invokes `provider_orchestrator.py --no-image-generation`.
+- The report records Cloudflare Klein as skipped, so this run cannot establish live image-generation availability or a real quota response.
+- Required: a separately bounded one-image Cloudflare smoke call only when the Workers Free account confirmation and credentials are configured. Keep the five-image process cap and no paid fallback. Record exact model and artifact validation. If not configured, say skipped rather than passed.
+
+### P0 — Agnes probe is not implemented
+- In `live_smoke_probes`, the Agnes branch passes `call=None` when the adapter is available. `bounded_call` then attempts to call a missing operation and reports a failure.
+- Required: either implement a genuine safe, one-video live probe behind explicit account-side $0 confirmation and a one-video cap, or mark Agnes as intentionally excluded/unsupported in this delivery. Never infer a free promotion from the confirmation variable alone.
+- If Agnes cannot be independently confirmed at $0 in the authenticated account, keep it disabled and rely on FFmpeg still-motion. Do not describe that as full AI video.
+
+### P0 — Live fallback orchestration is not demonstrated
+- `run_with_fallback` has unit tests for simulated Cloudflare failure and fallback success, but the live smoke routine probes providers independently and does not invoke the fallback chains.
+- No live test currently demonstrates Gemini quota exhaustion → Groq generation, Cloudflare failure → eligible free alternative, or motion provider unavailable → FFmpeg still-motion.
+- Required: controlled integration tests with injectable provider operations and a live happy-path for each provider. Never deliberately exhaust a real account quota. Simulate quota/outage responses for fallback-path tests and label them simulated; use actual provider calls only for the healthy path.
+
+### P1 — Orchestrator is not yet connected to the production generator
+- `nur_generator.py` imports the provider adapters directly and does not import or call `provider_orchestrator.py`.
+- The new module currently acts as a registry/audit/smoke tool, not as the actual runtime fallback controller for the full production pipeline.
+- Required: integrate its provider-selection/fallback/telemetry contract into the real author, critique, image and motion calls, or document a narrower role and provide equivalent integrated runtime telemetry from the existing generator. Avoid a second competing provider-selection system.
+
+### P1 — Provider eligibility is not the same as free-tier verification
+- Gemini and Groq are labelled `free_tier_expected_unverified`; API calls cannot prove whether the account is on a paid/billing-enabled tier.
+- Cloudflare's `CLOUDFLARE_FREE_PLAN_CONFIRMED=yes` is an operator attestation; the API does not prove account plan or remaining shared Neurons.
+- Agnes's free-price flag is also an operator attestation and temporary promotional access is not guaranteed.
+- Required: preserve explicit account-side checks in the operator checklist. Reports must not say "free confirmed" for Gemini/Groq solely because a key works. For Cloudflare and Agnes, distinguish operator attestation from provider-verifiable billing state.
+
+### P1 — Review transport is not probed
+- Telegram review is explicitly skipped by the smoke routine. That is acceptable only if private review delivery has a separate real send/receive verification before the complete system is certified.
+- Public publishing must remain disabled. Review approval must not imply publishing authorisation.
+
+## 3. Current CI evidence
+
+Run `52793894844` on commit `bfdf3164c5b81c324b9d90b27b38bd780be9bd95` completed successfully:
+- Job: `python-checks`
+- Compile every Python source file: passed
+- Complete unit test suite: passed
+
+No provider smoke report or production media artifact was attached to this CI run. The run must not be cited as real-provider evidence.
+
+## 4. Required next evidence from Lane B
+
+1. Exact latest commit and branch; confirm no uncommitted changes were lost.
+2. Full unit suite and web typecheck/build if Studio files change.
+3. Real Gemini text-generation call and real Groq text-generation call, each separately identified.
+4. Real Cloudflare FLUX.2 Klein one-image call under verified Workers Free configuration, or explicit skipped/unconfigured result.
+5. Edge TTS live synthesis and local FFmpeg render evidence.
+6. Agnes either real zero-cost video evidence under verified account terms, or explicitly excluded with no failure disguised as success.
+7. Fallback-path tests for transient outage, quota exhaustion, invalid credential, and all-provider exhaustion; simulated paths must be labelled simulated.
+8. Evidence that the production generator itself uses the selected fallback/telemetry path, not merely a standalone audit utility.
+9. Redacted run report and private artifact paths. Do not publish publicly.
+
+## 5. Acceptance decision
+
+**Not accepted yet.** The provider registry is a useful foundation and the CI result is positive, but real inference, live image proof, fallback integration, and production-path telemetry remain unproven.
+
+This is a targeted audit, not a request to rewrite the system. Lane B should address the P0 findings first, then P1 integration and reporting. Preserve free-only operation, no paid fallback, human review and founder-controlled publishing.
