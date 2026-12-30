@@ -256,6 +256,27 @@ class ProviderDiscoveryTests(unittest.TestCase):
         self.assertIn("Unsupported Nūr feature claim.", message)
         self.assertIn("score=30/30", message)
 
+    def test_successful_critique_trace_records_exact_model(self):
+        import os
+        from unittest.mock import patch
+        import nur_generator
+        result = {
+            "provider": "groq", "model": "openai/gpt-oss-120b",
+            "approved": True, "blocking_issues": [], "suggestions": [],
+            "criteria": {key: 5 for key in (
+                "hook", "message", "script", "visuals", "sound_and_captions", "payoff"
+            )},
+        }
+        nur_generator.PROVIDER_TRACE.clear()
+        with patch.dict(os.environ, {"GROQ_API_KEY": "key"}, clear=False), \
+             patch("nur_generator.critique_with_groq", return_value=result):
+            outcome = nur_generator.run_second_model_critique({"video": {}}, author_provider="gemini")
+        self.assertEqual(outcome["quality_score"], 30)
+        critique_traces = [t for t in nur_generator.PROVIDER_TRACE if t.get("capability") == "text_critique"]
+        self.assertEqual(len(critique_traces), 1)
+        self.assertEqual(critique_traces[0]["model"], "openai/gpt-oss-120b")
+        nur_generator.PROVIDER_TRACE.clear()
+
     def test_valid_critic_rejection_is_not_overridden_by_other_provider(self):
         import os
         from unittest.mock import patch

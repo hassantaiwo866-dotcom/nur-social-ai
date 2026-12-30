@@ -1861,6 +1861,7 @@ def run_second_model_critique(plan: dict[str, Any], author_provider: str | None 
         result, traces = run_with_fallback(
             "text_author", operations, chain=chain, live=True,
             max_attempts=2, base_delay=1.0,
+            model_from_result=lambda value: value.get("model") if isinstance(value, dict) else None,
         )
         traces[-1].update({
             "capability": "text_critique", "author_provider": author_provider,
