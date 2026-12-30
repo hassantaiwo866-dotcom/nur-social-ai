@@ -74,7 +74,10 @@ def build_regeneration_request(package: dict[str, Any], submission: dict[str, An
 
     return {
         "version": 1,
-        "request_type": "regeneration_required",
+        "request_type": (
+            "rejection_audit_stopped" if result["decision"] == "rejected"
+            else "regeneration_required"
+        ),
         "decision": result["decision"],
         "package_topic": sanitize_diagnostic_text(package.get("topic") or "", 120),
         "reason": reason,
@@ -85,7 +88,9 @@ def build_regeneration_request(package: dict[str, Any], submission: dict[str, An
         "constraints": {
             "human_authored_reason_required": True,
             "reuse_approved_media": False,
-            "regenerate_as_new_private_review_package": True,
+            "auto_regenerate": False,
+            "stop_item": result["decision"] == "rejected",
+            "regenerate_as_new_private_review_package": result["decision"] != "rejected",
             "strict_ai_and_rulebook_gates_remain_active": True,
             "second_model_critique_required_on_new_package": True,
             "publishing_eligible": False,
@@ -109,11 +114,16 @@ def run_review_workflow(package_path: str | Path, submission_path: str | Path,
     package = json.loads(package_file.read_text(encoding="utf-8"))
     package["review_workflow"] = {
         "decision": result["decision"],
-        "regeneration_required": result["decision"] in ("needs_revision", "rejected"),
+        "regeneration_required": result["decision"] == "needs_revision",
         "handoff": (
             "Approved for separate human-controlled manual sharing; no publishing is connected."
             if result["decision"] == "approved"
-            else "Recorded for a new private production run; no automatic regeneration or publishing."
+            else (
+                "Rejected item stopped with audit history preserved; no automatic regeneration or publishing."
+                if result["decision"] == "rejected"
+                else "Bounded revision request recorded for a new private production run; "
+                     "no automatic regeneration or publishing."
+            )
         ),
         "publishing_eligible": False,
     }

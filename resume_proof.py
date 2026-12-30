@@ -102,18 +102,24 @@ def run_resume_proof(
             ready, present = _checkpoint_ready(checkpoint, media_dir)
             if ready or first.poll() is not None:
                 break
-            time.sleep(2)
+            time.sleep(0.5)
+        # Re-check immediately after the loop: checkpoints can be written just
+        # before the process exits, and a stale poll result must never hide them.
+        ready, present = _checkpoint_ready(checkpoint, media_dir)
         stop_reason = _stop_process(first)
+    interrupted = ready and stop_reason in ("terminated", "killed")
     report["first_run"] = {
-        "interrupt_reason": "checkpoint_threshold_reached" if ready else "first_run_exited_or_timed_out",
+        "interrupt_reason": "checkpoint_threshold_reached" if interrupted else "first_run_exited_or_timed_out",
         "process_final_state": stop_reason,
         "elapsed_seconds": round(time.monotonic() - started, 1),
         "checkpoint_keys_present": present,
         "log_path": str(first_log),
         "exit_code": first.returncode,
     }
-    if not ready:
-        report["error"] = "First run did not record the required Cloudflare checkpoints before exit."
+    if not interrupted:
+        report["error"] = (
+            "First run did not reach a real interrupt after recording the required Cloudflare checkpoints."
+        )
         return report
 
     shutil.copy2(checkpoint, root / "interrupted_checkpoint.json")

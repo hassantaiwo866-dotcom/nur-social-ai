@@ -27,6 +27,14 @@ on:
         options:
           - gemini
           - groq
+      studio_campaign_plan_json:
+        description: "Exact read-only founder 30-day campaign plan JSON for integration_evidence_only"
+        required: false
+        type: string
+      studio_expected_plan_sha256:
+        description: "Optional SHA-256 of the supplied founder plan for integrity verification"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -263,8 +271,227 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # Full private integration evidence on the founder's exact 30-day plan.
+  # Dispatch with studio_campaign_brief="integration_evidence_only",
+  # studio_campaign_plan_json=<exact plan JSON>, studio_storyboard_json=<day 1
+  # reviewed storyboard> and studio_expected_plan_sha256=<plan SHA-256>.
+  # Preserves at most five live Cloudflare images in this workflow run and
+  # never writes to the supplied plan or publishes to any platform.
+  integration-evidence:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.studio_campaign_brief == 'integration_evidence_only' && inputs.studio_campaign_plan_json != '' && inputs.studio_storyboard_json != '' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the exact dispatched source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Materialise exact supplied founder plan read-only and report 30-day readiness
+        env:
+          NUR_SUPPLIED_PLAN_JSON: ${{ inputs.studio_campaign_plan_json }}
+          NUR_EXPECTED_PLAN_SHA256: ${{ inputs.studio_expected_plan_sha256 }}
+        run: |
+          python -c "
+          import hashlib, json, os, pathlib
+          text = os.environ['NUR_SUPPLIED_PLAN_JSON']
+          raw = text.encode('utf-8')
+          digest = hashlib.sha256(raw).hexdigest()
+          expected = os.environ.get('NUR_EXPECTED_PLAN_SHA256', '').strip()
+          if expected and expected != digest:
+              raise SystemExit('Supplied founder plan digest mismatch')
+          data = json.loads(raw.decode('utf-8'))
+          if not isinstance(data, list) or len(data) != 30:
+              raise SystemExit('Supplied founder plan must contain 30 records')
+          pathlib.Path('output/actual_plan.json').write_bytes(raw)
+          print('plan_sha256=', digest, 'days=', len(data))
+          "
+          python evidence_proof.py plan \
+            --plan output/actual_plan.json \
+            --output output/plan_evidence.json
+
+      - name: Validate and convert supplied Studio storyboard
+        env:
+          NUR_STUDIO_BLUEPRINT_JSON: ${{ inputs.studio_storyboard_json }}
+          NUR_STUDIO_PLAN_OUTPUT: output/studio_plan.json
+          NUR_STUDIO_AUTHOR_PROVIDER: ${{ inputs.studio_author_provider }}
+        run: |
+          python -c "
+          import os, pathlib
+          pathlib.Path('output/studio_storyboard.json').write_text(os.environ['NUR_STUDIO_BLUEPRINT_JSON'], encoding='utf-8')
+          "
+          python studio_story_adapter.py
+          echo "NUR_STUDIO_PLAN_PATH=output/studio_plan.json" >> "$GITHUB_ENV"
+
+      - name: Run real end-to-end private pipeline on Day 1 of the founder plan
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_FREE_PLAN_CONFIRMED: ${{ vars.CLOUDFLARE_FREE_PLAN_CONFIRMED }}
+          ENABLE_CLOUDFLARE_IMAGE_GENERATION: ${{ vars.ENABLE_CLOUDFLARE_IMAGE_GENERATION }}
+          CLOUDFLARE_MAX_IMAGES_PER_RUN: "5"
+          NUR_FREE_ONLY: "true"
+          NUR_STRICT_AI_MEDIA: "true"
+          NUR_APPROVED: ""
+          ENABLE_AGNES_VIDEO_GENERATION: "false"
+        run: |
+          python pipeline.py \
+            --plan output/actual_plan.json \
+            --day 1 \
+            --run-id nur-integration-${{ github.run_number }} \
+            --workdir output/pipeline_run \
+            --storyboard output/studio_storyboard.json \
+            --author-provider "${{ inputs.studio_author_provider }}"
+          python evidence_proof.py packaging \
+            --package output/pipeline_run/review/v1/latest_post.json \
+            --video output/pipeline_run/review/v1/nur_reel.mp4 \
+            --poster output/pipeline_run/review/v1/nur_post.png \
+            --plan output/actual_plan.json \
+            --day 1 \
+            --output-dir output/evidence/packaging
+          python evidence_proof.py queue \
+            --plan output/actual_plan.json \
+            --day 1 \
+            --run-id nur-integration-${{ github.run_number }} \
+            --output-dir output/evidence/queue
+
+      - name: Upload redacted integration evidence and private review media
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nur-integration-evidence-${{ github.run_number }}
+          path: |
+            output/plan_evidence.json
+            output/pipeline_run/pipeline_state.json
+            output/pipeline_run/day_brief.json
+            output/pipeline_run/review/v1/
+            output/pipeline_run/handoff/
+            output/pipeline_run/schedule_queue.json
+            output/production_run.json
+            output/provider_smoke_report.json
+            output/evidence/packaging/
+            output/evidence/queue/
+            output/nur_post.png
+            output/nur_reel.mp4
+          if-no-files-found: warn
+          retention-days: 7
+
+  review-lifecycle:
+    needs: integration-evidence
+    if: ${{ always() && needs.integration-evidence.result == 'success' }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        decision: [approved, needs_revision, rejected]
+    steps:
+      - name: Check out the exact dispatched source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Download the real production review package from this workflow run
+        uses: actions/download-artifact@v4
+        with:
+          name: nur-integration-evidence-${{ github.run_number }}
+          path: output
+
+      - name: Run real human review decision
+        run: |
+          python evidence_proof.py review \
+            --package output/pipeline_run/review/v1/latest_post.json \
+            --decision ${{ matrix.decision }} \
+            --output-dir output/evidence/review_${{ matrix.decision }}
+
+      - name: Upload review decision evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nur-review-${{ matrix.decision }}-${{ github.run_number }}
+          path: output/evidence/review_${{ matrix.decision }}/
+          if-no-files-found: warn
+          retention-days: 7
+
+  learning-evidence:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.studio_campaign_brief == 'integration_evidence_only' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [mixed, sparse, zero]
+    steps:
+      - name: Check out the exact dispatched source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Verify results ledger with ${{ matrix.mode }} operator-entered examples
+        run: |
+          python evidence_proof.py learning \
+            --mode ${{ matrix.mode }} \
+            --ledger output/evidence/ledger_${{ matrix.mode }}.jsonl
+
+      - name: Upload learning evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nur-learning-${{ matrix.mode }}-${{ github.run_number }}
+          path: output/evidence/ledger_${{ matrix.mode }}*
+          if-no-files-found: warn
+          retention-days: 7
+
   studio-production:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.studio_campaign_brief != 'provider_smoke_only' && inputs.studio_campaign_brief != 'resume_proof_only' && (inputs.studio_campaign_brief != '' || inputs.studio_storyboard_json != '') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.studio_campaign_brief != 'provider_smoke_only' && inputs.studio_campaign_brief != 'resume_proof_only' && inputs.studio_campaign_brief != 'integration_evidence_only' && (inputs.studio_campaign_brief != '' || inputs.studio_storyboard_json != '') }}
     permissions:
       contents: read
     runs-on: ubuntu-latest

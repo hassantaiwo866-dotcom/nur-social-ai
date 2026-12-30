@@ -16,7 +16,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from campaign_plan import PLAN_DAYS, export_day_brief, validate_campaign_plan
+from campaign_plan import (
+    PLAN_DAYS, export_day_brief, import_actual_campaign_plan,
+    is_actual_campaign_plan, validate_campaign_plan,
+)
 from media_rulebook import PILLARS
 from platform_packaging import PLATFORM_SPECS, write_platform_packages
 from production_reliability import (
@@ -29,8 +32,59 @@ RENDERED_POST_TYPES = ("short_video", "single_poster", "carousel", "story")
 REVIEWABLE_DECISIONS = ("pending", "approved", "needs_revision", "rejected")
 
 
-def campaign_readiness_report(plan: dict[str, Any]) -> dict[str, Any]:
-    """Identify unsupported or incomplete records before dispatch, without rewriting."""
+def campaign_readiness_report(plan: Any, *, day: int | None = None) -> dict[str, Any]:
+    """Identify unsupported or incomplete records before dispatch, without rewriting.
+
+    When ``day`` is supplied, ``status`` reflects dispatchability of that day
+    while ``overall_status`` keeps the full-plan verdict.
+    """
+    if is_actual_campaign_plan(plan):
+        actual = import_actual_campaign_plan(plan)
+        if day is not None:
+            day_unsupported = [item for item in actual["unsupported"] if item.get("day") == day]
+            day_incomplete = [item for item in actual["incomplete"] if item.get("day") == day]
+            day_status = "ready" if not day_unsupported and not day_incomplete else "blocked"
+            return {
+                "status": day_status,
+                "overall_status": actual["validation"]["status"],
+                "day": day,
+                "days": PLAN_DAYS,
+                "start_date": actual["start_date"],
+                "end_date": actual["end_date"],
+                "source_sha256": actual["source_sha256"],
+                "source_modified": False,
+                "schema": actual["schema"],
+                "supported_days": actual["supported_days"],
+                "manual_only_days": actual["manual_only_days"],
+                "pillar_counts": actual["pillar_counts"],
+                "format_counts": actual["format_counts"],
+                "platform_counts": actual["platform_counts"],
+                "warnings": actual["warnings"],
+                "unsupported": actual["unsupported"],
+                "incomplete": actual["incomplete"],
+                "day_unsupported": day_unsupported,
+                "day_incomplete": day_incomplete,
+                "publishing_connected": False,
+            }
+        return {
+            "status": "ready" if not actual["unsupported"] and not actual["incomplete"] else "blocked",
+            "overall_status": actual["validation"]["status"],
+            "days": PLAN_DAYS,
+            "start_date": actual["start_date"],
+            "end_date": actual["end_date"],
+            "source_sha256": actual["source_sha256"],
+            "source_modified": False,
+            "schema": actual["schema"],
+            "supported_days": actual["supported_days"],
+            "manual_only_days": actual["manual_only_days"],
+            "pillar_counts": actual["pillar_counts"],
+            "format_counts": actual["format_counts"],
+            "platform_counts": actual["platform_counts"],
+            "warnings": actual["warnings"],
+            "unsupported": actual["unsupported"],
+            "incomplete": actual["incomplete"],
+            "publishing_connected": False,
+        }
     try:
         validated = validate_campaign_plan(plan)
     except ValueError as error:
@@ -174,16 +228,20 @@ def run_operator_pipeline(
         # Stage 1: import and capability validation (never rewrites the source plan).
         if not _stage_done(state, "campaign_import", plan_digest, [state_path]):
             raw = json.loads(Path(plan_path).read_text(encoding="utf-8"))
-            report = campaign_readiness_report(raw)
+            report = campaign_readiness_report(raw, day=day)
             if report["status"] != "ready":
                 raise ValueError("Campaign readiness blocked: " + json.dumps({
-                    "unsupported": report["unsupported"], "incomplete": report["incomplete"],
+                    "day_unsupported": report.get("day_unsupported", report["unsupported"]),
+                    "day_incomplete": report.get("day_incomplete", report["incomplete"]),
                 }, ensure_ascii=False)[:500])
             brief = export_day_brief(raw, day)
             (root / "day_brief.json").write_text(
                 json.dumps(brief, ensure_ascii=False, indent=2), encoding="utf-8"
             )
-            complete("campaign_import", plan_digest, {"day": day, "brief": brief})
+            complete("campaign_import", plan_digest, {
+                "day": day, "brief": brief,
+                "readiness": {k: v for k, v in report.items() if k not in ("unsupported", "incomplete")},
+            })
         brief = json.loads((root / "day_brief.json").read_text(encoding="utf-8"))
 
         # Stage 2: storyboard conversion (supplied blueprint) or private brief.

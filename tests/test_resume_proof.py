@@ -43,10 +43,10 @@ class ResumeProofTests(unittest.TestCase):
             checkpoint_record(checkpoint, "scene_0", scene, inputs_digest="digest")
 
             fake_first = Mock()
-            fake_first.poll.return_value = 0
-            fake_first.returncode = 0
-            fake_first.terminate = Mock()
-            fake_first.wait = Mock(return_value=0)
+            fake_first.poll.return_value = None
+            fake_first.returncode = -15
+            fake_first.terminate = Mock(side_effect=lambda: setattr(fake_first, "poll", Mock(return_value=-15)))
+            fake_first.wait = Mock(return_value=-15)
 
             def fake_popen(*args, **kwargs):
                 kwargs["stdout"].write("interrupted after checkpoints\n")
