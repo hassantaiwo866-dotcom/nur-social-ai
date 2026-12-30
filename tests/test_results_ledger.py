@@ -52,7 +52,7 @@ class ResultsLedgerTests(unittest.TestCase):
             summary = summarize_learning(path)
             self.assertEqual(summary["rows"], 5)
             self.assertEqual(summary["manual_publish_confirmed"], 5)
-            self.assertEqual(summary["operator_metric_rows"], 4)
+            self.assertEqual(summary["operator_metric_rows"], 5)
             self.assertEqual(summary["confidence"], "advisory")
             self.assertEqual(summary["by_pillar"]["recognition"]["publishes"], 5)
             self.assertEqual(summary["by_pillar"]["recognition"]["average_per_observed_entry"]["views"], 130.0)
