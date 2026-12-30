@@ -98,3 +98,34 @@ Additional acceptance notes:
 - No evidence yet that the actual 30-day plan is imported and run end-to-end, or that the Studio review actions and platform output formats are integrated.
 
 Acceptance remains **not granted**. Current positive evidence: successful CI run `52795104397` and the newly added unit coverage. Current missing evidence: real free-provider calls, integrated runtime fallback, real resume, full campaign run and human-review lifecycle.
+
+
+## 7. Follow-up review — 21:50 Nigeria time, 30 December 2026
+
+Lane B branch head was independently read from GitHub:
+- Branch: `build/full-system-readiness-2026-12-31`
+- Head: `a360fd4c768a4fca36093eb309ba9342aa9d7171`
+- Commit: `feat(resume): real interrupted-run proof, integrated critique fallback and exact model traces`
+- Push CI run: `52834936281` — completed successfully.
+- No pull-request event run was returned for this head; no implementation PR is currently listed for this branch.
+
+New changes visible in the commit:
+- Added a workflow job intended to interrupt a strict-AI run after Cloudflare checkpoints and resume it in the same persistent workspace.
+- Added `resume_proof.py` and unit tests for checkpoint verification and report validation.
+- Routed the independent editorial critique through the capability fallback helper and preserved a valid critic rejection as authoritative.
+- Added model extraction to provider traces and preserves early editorial-plan provider traces on failure.
+
+Acceptance status:
+- The workflow and proof harness exist, but CI run `52834936281` is the ordinary Python checks workflow. It is not evidence that the `resume-proof` workflow_dispatch job was actually dispatched or that a real interrupted run completed. The new resume proof requires configured Gemini/Groq/Cloudflare credentials and a strict-AI storyboard; no artifact/run evidence was found in this review.
+- The commit diff integrates fallback for independent critique, but does not establish that all authoring, critique, image and motion stages use one orchestrator/fallback contract. Review exact generator call sites before accepting provider integration.
+- The new proof tests use mocked subprocesses; those are useful unit tests, not the live resume proof.
+- The media rulebook on Lane B still explicitly says carousel/poster renderers, in-Studio review, scheduling, publishing and analytics are not implemented. Those remain material scope gaps against the founder's full-system requirement.
+
+Immediate Lane B priorities:
+1. Dispatch the actual resume-proof workflow with the configured strict-AI credentials and attach its artifact; do not cite ordinary CI as proof.
+2. Run separate real Gemini text, Groq text and Cloudflare one-image generation calls, with operator-side free-plan confirmation and redacted reports.
+3. Demonstrate integrated author + critique fallback in the actual generator; then complete the remaining capability paths or explicitly document exclusions.
+4. Prioritise real 30-day plan import, approve/request-changes/reject/regeneration lifecycle, actual poster/carousel outputs, private schedule/retry queue and results-ledger learning integration.
+5. Open an implementation PR against the documented base when the branch is ready for review; do not merge PR #49 or #50 blindly.
+
+Deadline assessment at this review: a fully integrated system with all requested format renderers, real provider proofs, review lifecycle, schedule/retry and learning loop by tomorrow night is at high risk. A complete private production workflow with validated campaign import, review/regeneration, video and manual handoff is the safer fallback target. Platform API approvals remain outside the deadline guarantee.
