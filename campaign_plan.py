@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -106,6 +106,9 @@ def validate_campaign_plan(data: Any) -> dict[str, Any]:
         raise ValueError(f"Campaign plan version must be {PLAN_VERSION}.")
     name = _clean_text(data.get("name", "Nūr 30-day campaign"), "name", 3, 120)
     start_date = _validate_date(data.get("start_date"), "start_date")
+    if start_date is None:
+        raise ValueError("Campaign plan start_date is required.")
+    first_day = date.fromisoformat(start_date)
     days = data.get("days")
     if not isinstance(days, list) or len(days) != PLAN_DAYS:
         raise ValueError(f"Campaign plan must contain exactly {PLAN_DAYS} days.")
@@ -149,8 +152,8 @@ def validate_campaign_plan(data: Any) -> dict[str, Any]:
                 copy_fields = [copy]
             elif isinstance(copy, list) and all(isinstance(item, str) for item in copy):
                 copy_fields = copy
-            elif isinstance(copy, dict):
-                copy_fields = [str(value) for value in copy.values()]
+            elif isinstance(copy, dict) and all(isinstance(value, str) for value in copy.values()):
+                copy_fields = list(copy.values())
             else:
                 raise ValueError(f"Day {day_number} copy must be text, a list of text or an object of text.")
             for text in copy_fields:
@@ -176,9 +179,11 @@ def validate_campaign_plan(data: Any) -> dict[str, Any]:
         }
         if rehearsal_focus:
             normalized["rehearsal_focus"] = rehearsal_focus
+        expected_date = (first_day + timedelta(days=day_number - 1)).isoformat()
         scheduled_date = _validate_date(entry.get("scheduled_date"), f"day {day_number} scheduled_date")
-        if scheduled_date:
-            normalized["scheduled_date"] = scheduled_date
+        if scheduled_date is not None and scheduled_date != expected_date:
+            raise ValueError(f"Day {day_number} scheduled_date must match the campaign start date ({expected_date}).")
+        normalized["scheduled_date"] = expected_date
         if copy is not None:
             normalized["copy"] = copy
         normalized_days.append(normalized)
