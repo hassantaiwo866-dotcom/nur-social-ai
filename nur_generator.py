@@ -33,8 +33,9 @@ from storytelling import build_audience_connection_direction
 from editorial_quality import evaluate_editorial_plan
 from production_reliability import (
     new_run_manifest, update_stage, record_failure, save_run_manifest,
-    sanitize_diagnostic_text,
+    sanitize_diagnostic_text, checkpoint_valid, checkpoint_record,
 )
+from provider_orchestrator import classify_provider_error
 from scene_video_provider import generate_agnes_scene_clip
 from brand_tokens import PALETTE_HEX, WORDMARK, TAGLINE
 from media_rulebook import (choose_pillar, choose_post_type, validate_content, build_rulebook_metadata)
@@ -774,14 +775,46 @@ def build_editorial_graphic(plan, destination, photo_path):
     return render_editorial_poster(plan, destination, photo_path)
 
 
-async def make_voiceover(text, destination):
-    speech = edge_tts.Communicate(
-        text,
-        voice="en-GB-RyanNeural",
-        rate="-5%",
-    )
+VOICEOVER_ATTEMPTS = 4
+VOICEOVER_BASE_DELAY = 2.0
+VOICEOVER_TRACE: list[dict[str, Any]] = []
 
-    await speech.save(str(destination))
+
+async def make_voiceover(text, destination, *, attempts=VOICEOVER_ATTEMPTS,
+                         base_delay=VOICEOVER_BASE_DELAY, sleep=asyncio.sleep):
+    """Synthesise narration on free Edge TTS with bounded retry on 429/outages."""
+    last_category = "unknown"
+    last_message = "no response"
+    for attempt in range(max(1, int(attempts))):
+        try:
+            speech = edge_tts.Communicate(
+                text,
+                voice="en-GB-RyanNeural",
+                rate="-5%",
+            )
+            await speech.save(str(destination))
+            VOICEOVER_TRACE.append({
+                "provider": "Microsoft Edge TTS", "model": "en-GB-RyanNeural",
+                "call_type": "live", "status": "success", "retry_count": attempt,
+                "quota_state": "ok", "sanitised_error": None,
+            })
+            return
+        except Exception as error:
+            status_code = int(getattr(error, "status", 0) or 0)
+            last_message = sanitize_diagnostic_text(f"{type(error).__name__}: {error}", 300)
+            last_category = classify_provider_error(status_code, last_message)
+            if last_category not in ("outage", "rate_limited") or attempt + 1 >= attempts:
+                break
+            await sleep(base_delay * (2 ** attempt))
+    VOICEOVER_TRACE.append({
+        "provider": "Microsoft Edge TTS", "model": "en-GB-RyanNeural",
+        "call_type": "live", "status": "failure", "retry_count": max(0, attempts - 1),
+        "quota_state": last_category, "sanitised_error": last_message,
+    })
+    raise RuntimeError(
+        f"Edge TTS narration unavailable after {attempts} attempts "
+        f"({last_category}): {last_message}"
+    ) from None
 
 
 def scene_caption_layout(scene_index):
@@ -1107,7 +1140,20 @@ def run_qa(image_path, video_path, plan):
     }
 
 
+def persistent_workspace():
+    """Use NUR_WORKDIR when resuming; otherwise use an ephemeral temp directory."""
+    configured = os.getenv("NUR_WORKDIR", "").strip()
+    if configured:
+        folder = Path(configured)
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder, False
+    return tempfile.TemporaryDirectory(prefix="nur_media_"), True
+
+
 async def run_pipeline():
+    VOICEOVER_TRACE.clear()
+    ASSET_ATTRIBUTIONS.clear()
+    _USED_ASSET_IDS.clear()
     run_id = os.getenv("NUR_STUDIO_REQUEST_ID", "").strip() or f"run_{int(time.time())}"
     run_manifest = new_run_manifest(run_id)
     manifest_path = OUTPUT / "production_run.json"
@@ -1163,11 +1209,25 @@ async def run_pipeline():
     }
     save_run_manifest(manifest_path, run_manifest)
 
-    with tempfile.TemporaryDirectory(
-        prefix="nur_media_"
-    ) as temporary_directory:
-
-        temp = Path(temporary_directory)
+    workspace, ephemeral = persistent_workspace()
+    try:
+        temp = Path(workspace)
+        checkpoint = temp / "checkpoint.json"
+        inputs_digest = __import__("hashlib").sha256(
+            json.dumps(plan, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+        ).hexdigest()[:32]
+        run_manifest["inputs"] = {
+            "run_id": run_id,
+            "author_provider": plan.get("author_provider") or os.getenv("NUR_STUDIO_AUTHOR_PROVIDER", "").strip() or None,
+            "strict_ai_media": os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes"),
+            "free_only": os.getenv("NUR_FREE_ONLY", "true").strip().lower() in ("1", "true", "yes"),
+            "inputs_digest": inputs_digest,
+            "resumable_workspace": not ephemeral,
+        }
+        run_manifest["provider_trace"] = []
+        run_manifest["review_state"] = "pending_human_review"
+        run_manifest["asset_manifest"] = ASSET_ATTRIBUTIONS
+        reused_artifacts: list[str] = []
 
         update_stage(run_manifest, "image_generation", "started")
         save_run_manifest(manifest_path, run_manifest)
@@ -1180,12 +1240,16 @@ async def run_pipeline():
         if cloudflare_enabled:
             try:
                 raw_reference = temp / "character_reference_raw.png"
-                generate_cloudflare_image(
-                    "Create one clean, front-facing character identity reference portrait. "
-                    + CHARACTER_DESCRIPTION
-                    + " Neutral warm studio background, head and upper torso visible, natural expression, no text, no collage.",
-                    raw_reference, width=512, height=512,
-                )
+                if checkpoint_valid(checkpoint, "character_reference_raw", raw_reference, inputs_digest=inputs_digest):
+                    reused_artifacts.append("character_reference_raw")
+                else:
+                    generate_cloudflare_image(
+                        "Create one clean, front-facing character identity reference portrait. "
+                        + CHARACTER_DESCRIPTION
+                        + " Neutral warm studio background, head and upper torso visible, natural expression, no text, no collage.",
+                        raw_reference, width=512, height=512,
+                    )
+                    checkpoint_record(checkpoint, "character_reference_raw", raw_reference, inputs_digest=inputs_digest)
                 character_reference = make_reference_thumbnail(raw_reference, temp / "character_reference.jpg")
                 run_manifest["story_mode"]["reference_status"] = "cloudflare_klein_reference_ready"
                 run_manifest["story_mode"]["reference_sha256"] = reference_fingerprint(character_reference)
@@ -1228,14 +1292,19 @@ async def run_pipeline():
         scene_asset_start = len(ASSET_ATTRIBUTIONS)
 
         def _conditioned_scene(scene, index, destination, reference):
+            if checkpoint_valid(checkpoint, f"scene_{index}", destination, inputs_digest=inputs_digest):
+                reused_artifacts.append(f"scene_{index}")
+                return destination
             scene_context = dict(scene)
             scene_context["sequence_direction"] = scene_sequence_direction(index, len(plan["video"]["scenes"]))
             scene_context["scene_index"] = index
-            return generate_photo(
+            result = generate_photo(
                 scene["image_prompt"], WIDTH, HEIGHT, destination,
                 scene=scene_context, allow_stock=False, allow_cloudflare=True,
                 reference_images=[reference], character_story=True,
             )
+            checkpoint_record(checkpoint, f"scene_{index}", result, inputs_digest=inputs_digest)
+            return result
 
         scene_set = generate_consistent_scene_set(
             plan["video"]["scenes"], temp / "story_scenes", WIDTH, HEIGHT,
@@ -1284,11 +1353,19 @@ async def run_pipeline():
         ]
         end_audio = temp / "end_voice.mp3"
         for index, scene in enumerate(plan["video"]["scenes"]):
-            await make_voiceover(scene["voiceover"], scene_audio_paths[index])
-        await make_voiceover(
-            "Nūr. Build the person you want to become.",
-            end_audio,
-        )
+            if checkpoint_valid(checkpoint, f"voice_{index}", scene_audio_paths[index], inputs_digest=inputs_digest):
+                reused_artifacts.append(f"voice_{index}")
+            else:
+                await make_voiceover(scene["voiceover"], scene_audio_paths[index])
+                checkpoint_record(checkpoint, f"voice_{index}", scene_audio_paths[index], inputs_digest=inputs_digest)
+        if checkpoint_valid(checkpoint, "voice_end", end_audio, inputs_digest=inputs_digest):
+            reused_artifacts.append("voice_end")
+        else:
+            await make_voiceover(
+                "Nūr. Build the person you want to become.",
+                end_audio,
+            )
+            checkpoint_record(checkpoint, "voice_end", end_audio, inputs_digest=inputs_digest)
         scene_spoken = [probe_duration(path) for path in scene_audio_paths]
         end_spoken = probe_duration(end_audio)
         tempo_decision = plan_voice_tempo(scene_spoken, end_spoken)
@@ -1493,6 +1570,40 @@ async def run_pipeline():
         update_stage(run_manifest, "quality_checks", "completed", qa.get("status", "unknown"))
         update_stage(run_manifest, "package_metadata", "completed")
         run_manifest["outputs"]["package_metadata"] = str(OUTPUT / "latest_post.json")
+        run_manifest["reused_artifacts"] = reused_artifacts
+        cloudflare_reused = sum(
+            1 for item in reused_artifacts
+            if item == "character_reference_raw" or item.startswith("scene_")
+        )
+        cloudflare_attributed = sum(
+            1 for item in ASSET_ATTRIBUTIONS if item.get("provider") == "Cloudflare Workers AI"
+        )
+        run_manifest["provider_trace"] = [
+            *VOICEOVER_TRACE,
+            {
+                "provider": "Cloudflare Workers AI",
+                "model": "@cf/black-forest-labs/flux-2-klein-4b",
+                "call_type": "live" if cloudflare_attributed else "skipped",
+                "status": "success" if run_manifest["story_mode"].get("scene_visual_source") == "reference_conditioned" else "failed",
+                "quota_state": "ok" if run_manifest["story_mode"].get("scene_visual_source") == "reference_conditioned" else "unknown",
+                "images_generated": max(0, cloudflare_attributed - cloudflare_reused),
+                "images_reused": cloudflare_reused,
+                "per_run_cap": int(os.getenv("CLOUDFLARE_MAX_IMAGES_PER_RUN", "5")),
+            },
+            {
+                "provider": "Editorial critique",
+                "model": (plan.get("editorial_critique") or {}).get("model"),
+                "call_type": "live" if (plan.get("editorial_critique") or {}).get("provider") else "skipped",
+                "status": "success" if (plan.get("editorial_critique") or {}).get("approved") else "unavailable",
+                "score": (plan.get("editorial_critique") or {}).get("quality_score"),
+                "author_provider": (plan.get("editorial_critique") or {}).get("author_provider"),
+            },
+            {
+                "provider": "FFmpeg local", "model": "h264/aac still-image motion assembly",
+                "call_type": "live", "status": "success", "quota_state": "ok",
+                "motion_disclosure": "still_image_motion_not_full_ai_video",
+            },
+        ]
         run_manifest["status"] = "completed"
         run_manifest["updated_at"] = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
         save_run_manifest(manifest_path, run_manifest)
@@ -1507,6 +1618,9 @@ async def run_pipeline():
         print(f"Image: {image_path}")
         print(f"Video: {video_path}")
         print("Manual review is required before publishing.")
+    finally:
+        if ephemeral:
+            shutil.rmtree(workspace, ignore_errors=True)
 
 
 def critique_with_gemini(plan: dict[str, Any], api_key: str, preferred: str | None = None) -> dict[str, Any]:
