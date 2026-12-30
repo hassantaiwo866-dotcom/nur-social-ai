@@ -828,9 +828,30 @@ def build_editorial_graphic(plan, destination, photo_path):
 # Bump when generation prompts, image conditioning or assembly logic change so
 # checkpoints from an older prompt version are never reused.
 PROMPT_VERSION = 2
+VOLATILE_PLAN_KEYS = frozenset({"editorial_critique", "editorial_quality", "provider_trace"})
 VOICEOVER_ATTEMPTS = 4
 VOICEOVER_BASE_DELAY = 2.0
 VOICEOVER_TRACE: list[dict[str, Any]] = []
+
+
+def compute_inputs_digest(plan: dict[str, Any], generation_config: dict[str, Any]) -> str:
+    """Stable checkpoint digest over editorial inputs, config and prompt version.
+
+    Live critique telemetry (latency, exact discovered model, retry counts) is
+    not a media generation input and must not invalidate checkpoints on an
+    identical resumed run.
+    """
+    stable_plan = {
+        key: value for key, value in plan.items() if key not in VOLATILE_PLAN_KEYS
+    }
+    payload = {
+        "plan": stable_plan,
+        "generation_config": generation_config,
+        "prompt_version": PROMPT_VERSION,
+    }
+    return __import__("hashlib").sha256(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    ).hexdigest()[:32]
 
 
 async def make_voiceover(text, destination, *, attempts=VOICEOVER_ATTEMPTS,
@@ -1308,12 +1329,7 @@ async def run_pipeline():
                 "NUR_STUDIO_PLAN_PATH",
             )
         }
-        inputs_digest = __import__("hashlib").sha256(
-            json.dumps(
-                {"plan": plan, "generation_config": generation_config, "prompt_version": PROMPT_VERSION},
-                sort_keys=True, ensure_ascii=False, default=str,
-            ).encode("utf-8")
-        ).hexdigest()[:32]
+        inputs_digest = compute_inputs_digest(plan, generation_config)
         run_manifest["inputs"] = {
             "run_id": run_id,
             "author_provider": plan.get("author_provider") or os.getenv("NUR_STUDIO_AUTHOR_PROVIDER", "").strip() or None,

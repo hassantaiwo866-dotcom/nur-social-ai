@@ -88,6 +88,27 @@ class PipelineResumeTests(unittest.TestCase):
         self.assertNotIn(secret, str(generator.VOICEOVER_TRACE))
         self.assertEqual(generator.VOICEOVER_TRACE[-1]["quota_state"], "rate_limited")
 
+    def test_inputs_digest_is_stable_across_live_critique_telemetry(self):
+        config = {"GEMINI_MODEL": "", "NUR_STRICT_AI_MEDIA": "true"}
+        base = {"campaign_day": 1, "video": {"scenes": ["a", "b"]}}
+        first = generator.compute_inputs_digest(
+            {**base, "editorial_critique": {"latency_ms": 104.7, "model": "openai/gpt-oss-120b", "quality_score": 30}},
+            config,
+        )
+        second = generator.compute_inputs_digest(
+            {**base, "editorial_critique": {"latency_ms": 571.4, "model": "gemini-3.8-flash", "quality_score": 28}},
+            config,
+        )
+        self.assertEqual(first, second)
+        changed_plan = generator.compute_inputs_digest(
+            {**base, "video": {"scenes": ["a", "c"]}}, config,
+        )
+        changed_config = generator.compute_inputs_digest(base, {**config, "GEMINI_MODEL": "other"})
+        self.assertNotEqual(first, changed_plan)
+        self.assertNotEqual(first, changed_config)
+        with patch("nur_generator.PROMPT_VERSION", generator.PROMPT_VERSION + 1):
+            self.assertNotEqual(first, generator.compute_inputs_digest(base, config))
+
     def test_diagnostic_sanitizer_redacts_subscription_key(self):
         message = "wss://api.msedgeservices.com/tts?Ocp-Apim-Subscription-Key=ABCDEF1234567890&ConnectionId=x"
         cleaned = sanitize_diagnostic_text(message)
