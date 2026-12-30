@@ -103,6 +103,7 @@ class OriginalStoryPolicyTests(unittest.TestCase):
             "The lead stands near Natural window light and opens a notebook.",
             "Lighting is soft and directional. The lead pauses beside the desk.",
             "Camera is eye level. Wardrobe is consistent across the story.",
+            "The lead reaches for his phone at 1am. This is the moment he pauses.",
         )
         for prompt in prompts:
             with self.subTest(prompt=prompt[:60]):
