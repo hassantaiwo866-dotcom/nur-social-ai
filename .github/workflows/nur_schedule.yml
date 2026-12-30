@@ -20,6 +20,13 @@ on:
         description: "Campaign brief for Gemini/Groq production when no storyboard is supplied"
         required: false
         type: string
+      studio_author_provider:
+        description: "Provider that authored the supplied storyboard (for independent second-model critique)"
+        required: false
+        type: choice
+        options:
+          - gemini
+          - groq
 
 permissions:
   contents: write
@@ -132,6 +139,7 @@ jobs:
         env:
           NUR_STUDIO_BLUEPRINT_JSON: ${{ inputs.studio_storyboard_json }}
           NUR_STUDIO_PLAN_OUTPUT: output/studio_plan.json
+          NUR_STUDIO_AUTHOR_PROVIDER: ${{ inputs.studio_author_provider }}
         run: |
           python studio_story_adapter.py
           echo "NUR_STUDIO_PLAN_PATH=output/studio_plan.json" >> "$GITHUB_ENV"
