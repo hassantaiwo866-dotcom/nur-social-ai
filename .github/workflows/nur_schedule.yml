@@ -154,6 +154,31 @@ jobs:
             exit 1
           fi
 
+      - name: Run real authenticated free-provider smoke probes
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_FREE_PLAN_CONFIRMED: ${{ vars.CLOUDFLARE_FREE_PLAN_CONFIRMED }}
+          ENABLE_CLOUDFLARE_IMAGE_GENERATION: ${{ vars.ENABLE_CLOUDFLARE_IMAGE_GENERATION }}
+          CLOUDFLARE_MAX_IMAGES_PER_RUN: "5"
+          NUR_FREE_ONLY: "true"
+          NUR_STRICT_AI_MEDIA: "true"
+          NUR_APPROVED: ""
+          ENABLE_AGNES_VIDEO_GENERATION: "false"
+        run: |
+          python provider_orchestrator.py --no-image-generation \
+            --workdir output/provider_smoke \
+            --output output/provider_smoke_report.json
+          python -c "
+          import json
+          d = json.load(open('output/provider_smoke_report.json', encoding='utf-8'))
+          print('live_calls=', d['live_calls'], 'status=', d['status'], 'secrets_exposed=', d['secrets_exposed'])
+          for t in d['traces']:
+              print(t['adapter'], t['call_type'], t['status'], t['quota_state'], t['retry_count'], t['sanitised_error'])
+          "
+
       - name: Generate private AI media review package
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -184,5 +209,7 @@ jobs:
             output/latest_post.json
             output/production_run.json
             output/studio_storyboard.json
+            output/provider_smoke_report.json
+            output/provider_smoke/smoke_voice.mp3
           if-no-files-found: warn
           retention-days: 7
