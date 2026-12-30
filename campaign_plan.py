@@ -128,7 +128,7 @@ def validate_campaign_plan(data: Any) -> dict[str, Any]:
         seen_days.add(day_number)
 
         pillar_id = entry.get("pillar")
-        if pillar_id not in _PILLAR_BY_ID:
+        if not isinstance(pillar_id, str) or pillar_id not in _PILLAR_BY_ID:
             raise ValueError(f"Day {day_number} uses an unknown pillar.")
         counts[pillar_id] += 1
 
@@ -137,8 +137,10 @@ def validate_campaign_plan(data: Any) -> dict[str, Any]:
             raise ValueError(f"Day {day_number} uses an unsupported post type.")
 
         platforms = entry.get("platforms")
-        if not isinstance(platforms, list) or not platforms or len(set(platforms)) != len(platforms):
-            raise ValueError(f"Day {day_number} needs a non-empty list of unique platforms.")
+        if (not isinstance(platforms, list) or not platforms
+                or any(not isinstance(platform, str) for platform in platforms)
+                or len(set(platforms)) != len(platforms)):
+            raise ValueError(f"Day {day_number} needs a non-empty list of unique platform names.")
         if any(platform not in PACKAGING_PLATFORMS for platform in platforms):
             raise ValueError(f"Day {day_number} lists an unsupported platform.")
         for platform in platforms:
