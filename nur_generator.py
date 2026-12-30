@@ -585,6 +585,13 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
     def validate_plan(plan):
         if not isinstance(plan, dict):
             raise ValueError("Editorial response must be a JSON object.")
+        # A reviewed Studio storyboard carries provenance that must not be
+        # replaced by generated-plan defaults (notably the author provider,
+        # which is required for an independent second-model critique).
+        incoming_rulebook = (
+            plan.get("rulebook") if isinstance(plan.get("rulebook"), dict) else {}
+        )
+        founder_directed = incoming_rulebook.get("pillar") == "founder_directed"
         # topic_slug is derived metadata, not creative content. Repair its omission
         # deterministically instead of rejecting an otherwise complete provider plan.
         if not isinstance(plan.get("topic_slug"), str) or not plan.get("topic_slug", "").strip():
@@ -627,7 +634,8 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         for key in ("topic_slug", "pillar_label", "caption_image", "caption_video"):
             if not isinstance(plan[key], str) or not plan[key].strip():
                 raise ValueError(f"{key} must be non-empty text.")
-        plan["pillar_label"] = selected_pillar["label"]
+        if not founder_directed:
+            plan["pillar_label"] = selected_pillar["label"]
         plan["caption_image"] = enforce_wordmark(plan["caption_image"])
         plan["caption_video"] = enforce_wordmark(plan["caption_video"])
         plan["graphic"]["headline"] = enforce_wordmark(plan["graphic"]["headline"])
@@ -636,6 +644,12 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
         validate_story_plan(plan)
         validate_content(plan)
         plan["rulebook"] = build_rulebook_metadata(selected_pillar, post_type)
+        for key in ("author_provider", "pillar",
+                    "human_review_required", "ai_media_disclosure_required_if_realistic"):
+            if incoming_rulebook.get(key):
+                plan["rulebook"][key] = incoming_rulebook[key]
+        if founder_directed:
+            plan["rulebook"]["pillar_label"] = plan["pillar_label"]
         return plan
 
     def fallback_plan():

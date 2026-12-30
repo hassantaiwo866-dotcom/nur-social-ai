@@ -99,6 +99,27 @@ class StudioStoryAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conflicting character identity"):
             apply_original_story_policy(plan["video"])
 
+    def test_production_plan_preserves_studio_author_provider(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import nur_generator
+
+        with tempfile.TemporaryDirectory() as directory:
+            plan_path = Path(directory) / "studio_plan.json"
+            with patch.dict("os.environ", {"NUR_STUDIO_AUTHOR_PROVIDER": "gemini"}):
+                plan_path.write_text(json.dumps(build_python_plan(sample())), encoding="utf-8")
+            with patch.dict("os.environ", {"NUR_STUDIO_PLAN_PATH": str(plan_path)}), \
+                    patch.object(nur_generator, "run_second_model_critique",
+                                 return_value={"status": "completed", "provider": "groq"}) as critique:
+                validated = nur_generator.generate_editorial_plan({}, [])
+        self.assertEqual(validated["rulebook"]["author_provider"], "gemini")
+        self.assertEqual(validated["rulebook"]["pillar"], "founder_directed")
+        self.assertEqual(validated["pillar_label"], "AI-DIRECTED NŪR CAMPAIGN")
+        critique.assert_called_once()
+        self.assertEqual(critique.call_args.kwargs["author_provider"], "gemini")
+
 
 if __name__ == "__main__":
     unittest.main()
