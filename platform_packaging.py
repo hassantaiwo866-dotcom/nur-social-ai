@@ -153,12 +153,16 @@ def prepare_platform_package(package: dict[str, Any], platform: str, *,
         body = _BRAND_LINE
     if _BRAND_LINE not in body and len(body) + len(_BRAND_LINE) + 2 <= spec["caption_limit"]:
         body = f"{body}\n\n{_BRAND_LINE}"
-    caption = _fit_text(body, spec["caption_limit"])
     if platform == "reddit":
-        caption = f"{caption}\n\n{_DISCLOSURE}"
-        if hashtags:
-            caption += "\n\n" + " ".join(hashtags)
-        caption = _fit_text(caption, spec["caption_limit"])
+        # Reddit's configured hashtag limit is zero; keep hashtags out of the body.
+        caption = _fit_text(f"{body}\n\n{_DISCLOSURE}", spec["caption_limit"])
+    else:
+        # Keep the branded close and selected tags within the platform caption budget.
+        suffix = "\n\n" + " ".join(hashtags) if hashtags else ""
+        available = spec["caption_limit"] - len(suffix)
+        if available <= 0:
+            raise ValueError("Platform caption limit is too small for the selected hashtags.")
+        caption = _fit_text(body, available) + suffix
     validate_content({"platform_caption": caption})
 
     handoff = [
