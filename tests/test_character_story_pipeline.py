@@ -39,6 +39,10 @@ class CharacterStoryPipelineTests(unittest.TestCase):
     def test_cloudflare_scene_generation_receives_character_reference(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "ENABLE_CLOUDFLARE_IMAGE_GENERATION": "true",
+            "CLOUDFLARE_FREE_PLAN_CONFIRMED": "yes",
+            "CLOUDFLARE_ACCOUNT_ID": "test-account",
+            "CLOUDFLARE_API_TOKEN": "test-token",
+            "CLOUDFLARE_MAX_IMAGES_PER_RUN": "5",
         }):
             reference = Path(folder) / "character.jpg"
             Image.new("RGB", (384, 384), "#0B5D3B").save(reference)

@@ -35,7 +35,11 @@ from production_reliability import (
     new_run_manifest, update_stage, record_failure, save_run_manifest,
     sanitize_diagnostic_text, checkpoint_valid, checkpoint_record,
 )
-from provider_orchestrator import classify_provider_error
+from provider_orchestrator import (
+    bounded_call, classify_provider_error, new_trace, run_with_fallback,
+    ProviderCallError, ProviderExhaustedError,
+)
+PROVIDER_TRACE: list[dict[str, Any]] = []
 from scene_video_provider import generate_agnes_scene_clip
 from brand_tokens import PALETTE_HEX, WORDMARK, TAGLINE
 from media_rulebook import (choose_pillar, choose_post_type, validate_content, build_rulebook_metadata)
@@ -182,8 +186,8 @@ def _model_name(item):
     return str(item.get("name") or item.get("id") or "").strip().rsplit("/", 1)[-1]
 
 
-def discover_gemini_model(api_key, preferred=None, excluded=None):
-    r=requests.get("https://generativelanguage.googleapis.com/v1beta/models",
+def discover_gemini_model(api_key, preferred=None, excluded=None, session=requests):
+    r=session.get("https://generativelanguage.googleapis.com/v1beta/models",
         headers={"x-goog-api-key":api_key},params={"pageSize":1000},timeout=30)
     r.raise_for_status()
     models=r.json().get("models",[])
@@ -221,8 +225,8 @@ def _groq_model_id(item):
     return str(item.get("id") or item.get("name") or "").strip()
 
 
-def discover_groq_model(api_key, preferred=None):
-    r=requests.get("https://api.groq.com/openai/v1/models",
+def discover_groq_model(api_key, preferred=None, session=requests):
+    r=session.get("https://api.groq.com/openai/v1/models",
         headers={"Authorization":f"Bearer {api_key}"},timeout=30)
     r.raise_for_status()
     names=[_groq_model_id(m) for m in r.json().get("data",[]) if m.get("active",True)]
@@ -470,21 +474,42 @@ def generate_photo(prompt,width,height,destination,scene=None,allow_stock=True,a
             and (not character_story or reference_images)):
         try:
             print("Generating an original character scene with reference conditioning (Cloudflare Workers AI)...")
-            path = generate_cloudflare_image(
-                generation_prompt, destination, width=max(512, width), height=max(512, height),
-                reference_images=reference_images or [],
+            cloudflare_ops = {
+                "cloudflare_klein": lambda: generate_cloudflare_image(
+                    generation_prompt, destination, width=max(512, width), height=max(512, height),
+                    reference_images=reference_images or [],
+                ),
+                "cloudflare_schnell": lambda: __import__("cloudflare_visuals").generate_image(
+                    generation_prompt, destination, max(512, width), max(512, height), steps=4,
+                ),
+            }
+            # Schnell cannot condition on character references; never break
+            # original-character continuity via a cross-model image fallback.
+            image_chain = ("cloudflare_klein",) if (character_story and reference_images) else None
+            path, traces = run_with_fallback(
+                "image", cloudflare_ops, chain=image_chain, live=True,
             )
+            PROVIDER_TRACE.extend(traces)
+            model = traces[-1]["model"]
             ASSET_ATTRIBUTIONS.append({
                 "provider": "Cloudflare Workers AI",
-                "model": "@cf/black-forest-labs/flux-2-klein-4b",
+                "model": model,
                 "asset_id": path.name, "creator": "AI-generated", "source_page": None,
-                "license": "FLUX.2 Klein 4B; review applicable model licence",
-                "license_url": "https://developers.cloudflare.com/workers-ai/models/flux-2-klein-4b/",
+                "license": "FLUX.2 Klein 4B; review applicable model licence" if "klein" in str(model)
+                else "FLUX.1 Schnell; review applicable model licence",
+                "license_url": "https://developers.cloudflare.com/workers-ai/models/flux-2-klein-4b/" if "klein" in str(model)
+                else "https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/",
                 "media_type": "ai_generated_image", "character_id": CHARACTER_ID if character_story else None,
                 "reference_conditioned": bool(reference_images), "scene_index": scene.get("scene_index"),
                 "review_required": True,
             })
             return enhance_photo(path)
+        except (ProviderExhaustedError, ProviderCallError) as exc:
+            print(f"Cloudflare image generation unavailable: {sanitize_diagnostic_text(exc, 180)}")
+            if strict_ai:
+                raise RuntimeError("Strict AI media mode stopped because Cloudflare image generation failed.") from None
+            if character_story and reference_images:
+                raise RuntimeError("Reference-conditioned scene generation failed; refusing mixed visual continuity.") from None
         except Exception as exc:
             print(f"Cloudflare image generation unavailable: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
             if strict_ai:
@@ -703,7 +728,9 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
     if groq_key:
         providers.append("groq")
 
-    for provider in providers:
+    critique_rejections: list[EditorialCritiqueRejected] = []
+
+    def author_with(provider: str) -> dict:
         try:
             print(f"Generating editorial plan with {provider.title()}...")
             if provider == "gemini":
@@ -721,7 +748,10 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
                     json=gemini_payload,
                     timeout=(45, 60),
                 )
-                if not response.ok: raise RuntimeError(provider_error(response))
+                if not response.ok: raise ProviderCallError(
+                    classify_provider_error(response.status_code, provider_error(response)),
+                    provider_error(response), status_code=response.status_code,
+                )
                 raw = response.json()["candidates"][0]["content"]["parts"][0]["text"]
             else:
                 preferred = os.environ.get("GROQ_MODEL", "").strip() or None
@@ -741,14 +771,17 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
                     },
                     timeout=90,
                 )
-                if not response.ok: raise RuntimeError(provider_error(response))
+                if not response.ok: raise ProviderCallError(
+                    classify_provider_error(response.status_code, provider_error(response)),
+                    provider_error(response), status_code=response.status_code,
+                )
                 raw = response.json()["choices"][0]["message"]["content"]
             raw = str(raw or "").strip()
             if raw.startswith("```"):
                 raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
             first, last = raw.find("{"), raw.rfind("}")
             if first < 0 or last <= first:
-                raise ValueError("Provider did not return a JSON object.")
+                raise ProviderCallError("validation", "Provider did not return a JSON object.")
             plan = validate_plan(json.loads(raw[first:last + 1]))
             plan["rulebook"]["author_provider"] = provider
             critique = run_second_model_critique(plan, author_provider=provider)
@@ -756,10 +789,27 @@ Make the four visual scenes noticeably different, realistic and cinematic. Avoid
             print(f"Independent critique passed using {critique.get('provider', 'unavailable')}.")
             print(f"Editorial plan generated successfully with {provider.title()}.")
             return plan
-        except EditorialCritiqueRejected:
-            raise
-        except Exception as error:
-            print(f"{provider.title()} failed: {type(error).__name__}: {sanitize_diagnostic_text(error, 300)}")
+        except EditorialCritiqueRejected as error:
+            critique_rejections.append(error)
+            raise ProviderCallError("policy", "editorial_critique_rejected") from None
+
+    operations = {
+        "gemini_text": lambda: author_with("gemini"),
+        "groq_text": lambda: author_with("groq"),
+    }
+    chain = tuple(f"{provider}_text" for provider in providers)
+    traces: list[dict[str, Any]] = []
+    try:
+        plan, traces = run_with_fallback(
+            "text_author", operations, chain=chain, live=bool(providers),
+        )
+        PROVIDER_TRACE.extend(traces)
+        return plan
+    except ProviderExhaustedError as error:
+        if critique_rejections:
+            raise critique_rejections[0] from None
+        PROVIDER_TRACE.extend(traces)
+        print(f"Editorial AI providers exhausted: {sanitize_diagnostic_text(error, 300)}")
 
     if os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes"):
         raise RuntimeError("Strict AI media mode: all configured editorial AI providers failed; no local fallback is permitted.")
@@ -775,6 +825,9 @@ def build_editorial_graphic(plan, destination, photo_path):
     return render_editorial_poster(plan, destination, photo_path)
 
 
+# Bump when generation prompts, image conditioning or assembly logic change so
+# checkpoints from an older prompt version are never reused.
+PROMPT_VERSION = 2
 VOICEOVER_ATTEMPTS = 4
 VOICEOVER_BASE_DELAY = 2.0
 VOICEOVER_TRACE: list[dict[str, Any]] = []
@@ -785,6 +838,7 @@ async def make_voiceover(text, destination, *, attempts=VOICEOVER_ATTEMPTS,
     """Synthesise narration on free Edge TTS with bounded retry on 429/outages."""
     last_category = "unknown"
     last_message = "no response"
+    started = time.monotonic()
     for attempt in range(max(1, int(attempts))):
         try:
             speech = edge_tts.Communicate(
@@ -794,9 +848,10 @@ async def make_voiceover(text, destination, *, attempts=VOICEOVER_ATTEMPTS,
             )
             await speech.save(str(destination))
             VOICEOVER_TRACE.append({
-                "provider": "Microsoft Edge TTS", "model": "en-GB-RyanNeural",
-                "call_type": "live", "status": "success", "retry_count": attempt,
-                "quota_state": "ok", "sanitised_error": None,
+                **new_trace("edge_tts", live=True),
+                "capability": "voice", "status": "success", "retry_count": attempt,
+                "quota_state": "ok", "latency_ms": round((time.monotonic() - started) * 1000, 1),
+                "sanitised_error": None,
             })
             return
         except Exception as error:
@@ -807,9 +862,10 @@ async def make_voiceover(text, destination, *, attempts=VOICEOVER_ATTEMPTS,
                 break
             await sleep(base_delay * (2 ** attempt))
     VOICEOVER_TRACE.append({
-        "provider": "Microsoft Edge TTS", "model": "en-GB-RyanNeural",
-        "call_type": "live", "status": "failure", "retry_count": max(0, attempts - 1),
-        "quota_state": last_category, "sanitised_error": last_message,
+        **new_trace("edge_tts", live=True),
+        "capability": "voice", "status": "failure", "retry_count": max(0, attempts - 1),
+        "quota_state": last_category, "latency_ms": round((time.monotonic() - started) * 1000, 1),
+        "sanitised_error": last_message,
     })
     raise RuntimeError(
         f"Edge TTS narration unavailable after {attempts} attempts "
@@ -1156,6 +1212,7 @@ def persistent_workspace():
 
 
 async def run_pipeline():
+    PROVIDER_TRACE.clear()
     VOICEOVER_TRACE.clear()
     ASSET_ATTRIBUTIONS.clear()
     _USED_ASSET_IDS.clear()
@@ -1217,8 +1274,20 @@ async def run_pipeline():
     temp, cleanup_handle = persistent_workspace()
     try:
         checkpoint = temp / "checkpoint.json"
+        generation_config = {
+            key: os.getenv(key, "")
+            for key in (
+                "GEMINI_MODEL", "GROQ_MODEL", "CLOUDFLARE_FREE_PLAN_CONFIRMED",
+                "ENABLE_CLOUDFLARE_IMAGE_GENERATION", "CLOUDFLARE_MAX_IMAGES_PER_RUN",
+                "NUR_STRICT_AI_MEDIA", "NUR_FREE_ONLY", "NUR_STUDIO_AUTHOR_PROVIDER",
+                "NUR_STUDIO_PLAN_PATH",
+            )
+        }
         inputs_digest = __import__("hashlib").sha256(
-            json.dumps(plan, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+            json.dumps(
+                {"plan": plan, "generation_config": generation_config, "prompt_version": PROMPT_VERSION},
+                sort_keys=True, ensure_ascii=False, default=str,
+            ).encode("utf-8")
         ).hexdigest()[:32]
         run_manifest["inputs"] = {
             "run_id": run_id,
@@ -1247,12 +1316,18 @@ async def run_pipeline():
                 if checkpoint_valid(checkpoint, "character_reference_raw", raw_reference, inputs_digest=inputs_digest):
                     reused_artifacts.append("character_reference_raw")
                 else:
-                    generate_cloudflare_image(
-                        "Create one clean, front-facing character identity reference portrait. "
-                        + CHARACTER_DESCRIPTION
-                        + " Neutral warm studio background, head and upper torso visible, natural expression, no text, no collage.",
-                        raw_reference, width=512, height=512,
+                    reference_ops = {
+                        "cloudflare_klein": lambda: generate_cloudflare_image(
+                            "Create one clean, front-facing character identity reference portrait. "
+                            + CHARACTER_DESCRIPTION
+                            + " Neutral warm studio background, head and upper torso visible, natural expression, no text, no collage.",
+                            raw_reference, width=512, height=512,
+                        ),
+                    }
+                    _, reference_traces = run_with_fallback(
+                        "image", reference_ops, chain=("cloudflare_klein",), live=True,
                     )
+                    PROVIDER_TRACE.extend(reference_traces)
                     checkpoint_record(checkpoint, "character_reference_raw", raw_reference, inputs_digest=inputs_digest)
                 character_reference = make_reference_thumbnail(raw_reference, temp / "character_reference.jpg")
                 run_manifest["story_mode"]["reference_status"] = "cloudflare_klein_reference_ready"
@@ -1582,32 +1657,11 @@ async def run_pipeline():
         cloudflare_attributed = sum(
             1 for item in ASSET_ATTRIBUTIONS if item.get("provider") == "Cloudflare Workers AI"
         )
-        run_manifest["provider_trace"] = [
-            *VOICEOVER_TRACE,
-            {
-                "provider": "Cloudflare Workers AI",
-                "model": "@cf/black-forest-labs/flux-2-klein-4b",
-                "call_type": "live" if cloudflare_attributed else "skipped",
-                "status": "success" if run_manifest["story_mode"].get("scene_visual_source") == "reference_conditioned" else "failed",
-                "quota_state": "ok" if run_manifest["story_mode"].get("scene_visual_source") == "reference_conditioned" else "unknown",
-                "images_generated": max(0, cloudflare_attributed - cloudflare_reused),
-                "images_reused": cloudflare_reused,
-                "per_run_cap": int(os.getenv("CLOUDFLARE_MAX_IMAGES_PER_RUN", "5")),
-            },
-            {
-                "provider": "Editorial critique",
-                "model": (plan.get("editorial_critique") or {}).get("model"),
-                "call_type": "live" if (plan.get("editorial_critique") or {}).get("provider") else "skipped",
-                "status": "success" if (plan.get("editorial_critique") or {}).get("approved") else "unavailable",
-                "score": (plan.get("editorial_critique") or {}).get("quality_score"),
-                "author_provider": (plan.get("editorial_critique") or {}).get("author_provider"),
-            },
-            {
-                "provider": "FFmpeg local", "model": "h264/aac still-image motion assembly",
-                "call_type": "live", "status": "success", "quota_state": "ok",
-                "motion_disclosure": "still_image_motion_not_full_ai_video",
-            },
-        ]
+        run_manifest["image_usage"] = {
+            "images_generated": max(0, cloudflare_attributed - cloudflare_reused),
+            "images_reused": cloudflare_reused,
+            "per_run_cap": int(os.getenv("CLOUDFLARE_MAX_IMAGES_PER_RUN", "5")),
+        }
         run_manifest["status"] = "completed"
         run_manifest["updated_at"] = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
         save_run_manifest(manifest_path, run_manifest)
@@ -1623,6 +1677,23 @@ async def run_pipeline():
         print(f"Video: {video_path}")
         print("Manual review is required before publishing.")
     finally:
+        # Persist the full provider trace on both success and failure paths so
+        # an interrupted run never loses diagnostic evidence.
+        run_manifest["provider_trace"] = [
+            *PROVIDER_TRACE,
+            *VOICEOVER_TRACE,
+            {
+                "adapter": "ffmpeg_motion", "provider": "FFmpeg local",
+                "model": "h264/aac still-image motion assembly",
+                "call_type": "live" if run_manifest["status"] == "completed" else "skipped",
+                "status": "success" if run_manifest["status"] == "completed" else "unknown",
+                "quota_state": "ok" if run_manifest["status"] == "completed" else "unknown",
+                "free_tier_eligibility": "local_free",
+                "motion_disclosure": "still_image_motion_not_full_ai_video",
+            },
+        ]
+        run_manifest["secrets_exposed"] = False
+        save_run_manifest(manifest_path, run_manifest)
         if cleanup_handle is not None:
             cleanup_handle.cleanup()
 
@@ -1713,15 +1784,31 @@ def run_second_model_critique(plan: dict[str, Any], author_provider: str | None 
         return {"status":"unavailable","reason":"No alternate configured provider","human_review_required":True}
     failures=[]
     for name,call in candidates:
+        adapter_key = f"{name}_text"
         try:
-            result=call()
-        except Exception as exc:
-            failures.append(f"{name}: {type(exc).__name__}: {sanitize_diagnostic_text(exc,220)}")
+            result, trace = bounded_call(adapter_key, call, live=True, max_attempts=2, base_delay=1.0)
+        except ProviderCallError as exc:
+            failures.append(f"{name}: {exc.category}: {sanitize_diagnostic_text(exc,220)}")
+            PROVIDER_TRACE.append({
+                **new_trace(adapter_key, live=True),
+                "capability": "text_critique", "status": "failure",
+                "quota_state": exc.category if exc.category in ("quota_exhausted", "rate_limited") else "unknown",
+                "sanitised_error": sanitize_diagnostic_text(exc, 300),
+                "author_provider": author_provider,
+            })
             continue
         # Once a valid critique exists, its rejection is authoritative. Do not
         # ask another model until one agrees simply to obtain a pass.
         result["status"]="completed"
         result["author_provider"]=author_provider
+        PROVIDER_TRACE.append({
+            **new_trace(adapter_key, live=True),
+            "capability": "text_critique", "status": "success",
+            "model": result.get("model"), "quota_state": "ok",
+            "retry_count": trace["retry_count"], "latency_ms": trace["latency_ms"],
+            "quality_score": sum(result["criteria"].values()),
+            "author_provider": author_provider,
+        })
         criteria=result["criteria"]
         score=sum(criteria.values())
         minimum=min(criteria.values())

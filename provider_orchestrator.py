@@ -125,9 +125,10 @@ ADAPTERS: dict[str, dict[str, Any]] = {
         "credential_env": ("AGNES_API_KEY",),
         "enabled_env": "ENABLE_AGNES_VIDEO_GENERATION",
         "free_confirmation_env": "AGNES_VIDEO_FREE_PRICE_CONFIRMED",
-        "free_tier_terms": "Optional; requires explicit operator confirmation of a live $0/sec promotion. Never selects the paid Agnes model.",
-        "free_tier_eligibility": "operator_confirmed_promotion_required",
-        "fallback_capable": True,
+        "free_tier_terms": "Explicitly excluded from the free-only delivery: a live $0/sec promotion was not independently verified. Never selects the paid Agnes model.",
+        "free_tier_eligibility": "excluded_unverified_free_promotion",
+        "excluded_from_free_chain": True,
+        "fallback_capable": False,
     },
     "ffmpeg_motion": {
         "provider": "FFmpeg local", "module": "nur_generator.make_video_segment",
@@ -192,7 +193,7 @@ ADAPTERS: dict[str, dict[str, Any]] = {
 CAPABILITY_ORDER: dict[str, tuple[str, ...]] = {
     "text_author": ("gemini_text", "groq_text"),
     "image": ("cloudflare_klein", "cloudflare_schnell"),
-    "motion": ("agnes_video", "ffmpeg_motion"),
+    "motion": ("ffmpeg_motion",),
     "voice": ("edge_tts",),
     "audio_assembly": ("ffmpeg_audio",),
 }
@@ -301,6 +302,7 @@ def configuration_audit(environ: dict[str, Any] | None = None) -> dict[str, Any]
             "free_tier_confirmed": _flag(env, spec["free_confirmation_env"]),
             "available": available,
             "availability_reason": reason,
+            "excluded_from_free_chain": spec.get("excluded_from_free_chain", False),
             "fallback_capable": spec["fallback_capable"],
         }
     return {
@@ -445,46 +447,79 @@ def run_with_fallback(
         except ProviderCallError as error:
             traces.append(_trace_from_failure(key, error, live=live))
             if error.category in TERMINAL_CATEGORIES:
-                raise ProviderExhaustedError(
+                exhausted = ProviderExhaustedError(
                     f"Stopped {capability} fallback on {error.category}: "
                     f"{sanitize_diagnostic_text(error, 300)}"
-                ) from None
+                )
+                exhausted.traces = traces
+                raise exhausted from None
             continue
         trace["fallback_used"] = index > 0
         traces.append(trace)
         return result, traces
-    raise ProviderExhaustedError(
+    exhausted = ProviderExhaustedError(
         f"No eligible free {capability} provider succeeded; "
         f"attempted={[trace['adapter'] for trace in traces]}"
     )
+    exhausted.traces = traces
+    raise exhausted
+
+
+SMOKE_INFERENCE_PROMPT = "Reply with exactly one word: ready."
 
 
 def _probe_gemini_text(session=requests, environ=None) -> tuple[str, dict[str, Any]]:
+    """One minimal real authenticated Gemini generation call; output is discarded."""
     from nur_generator import discover_gemini_model
     env = os.environ if environ is None else environ
     key = str(env.get("GEMINI_API_KEY", "") or "").strip()
     if not key:
         raise ProviderCallError("invalid_credential", "GEMINI_API_KEY is not configured.")
-    response = raise_for_provider_response(session.get(
-        "https://generativelanguage.googleapis.com/v1beta/models",
-        headers={"x-goog-api-key": key}, timeout=30,
+    model = discover_gemini_model(key, str(env.get("GEMINI_MODEL", "") or "").strip() or None, session=session)
+    response = raise_for_provider_response(session.post(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+        json={
+            "contents": [{"role": "user", "parts": [{"text": SMOKE_INFERENCE_PROMPT}]}],
+            "generationConfig": {"maxOutputTokens": 16, "temperature": 0},
+        },
+        timeout=(15, 45),
     ))
-    model = discover_gemini_model(key, str(env.get("GEMINI_MODEL", "") or "").strip() or None)
-    return model, {"models_listed": len(response.json().get("models", []))}
+    payload = response.json() if callable(getattr(response, "json", None)) else {}
+    candidates = payload.get("candidates", []) if isinstance(payload, dict) else []
+    parts = (candidates[0].get("content", {}).get("parts", [])
+             if candidates and isinstance(candidates[0], dict) else [])
+    text = parts[0].get("text", "") if parts and isinstance(parts[0], dict) else ""
+    if not str(text).strip():
+        raise ProviderCallError("validation", "Gemini inference returned no text content.")
+    return model, {"inference": "real_generation", "prompt": "minimal_readiness_probe", "output_discarded": True}
 
 
 def _probe_groq_text(session=requests, environ=None) -> tuple[str, dict[str, Any]]:
+    """One minimal real authenticated Groq generation call; output is discarded."""
     from nur_generator import discover_groq_model
     env = os.environ if environ is None else environ
     key = str(env.get("GROQ_API_KEY", "") or "").strip()
     if not key:
         raise ProviderCallError("invalid_credential", "GROQ_API_KEY is not configured.")
-    response = raise_for_provider_response(session.get(
-        "https://api.groq.com/openai/v1/models",
-        headers={"Authorization": f"Bearer {key}"}, timeout=30,
+    model = discover_groq_model(key, str(env.get("GROQ_MODEL", "") or "").strip() or None, session=session)
+    response = raise_for_provider_response(session.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        json={
+            "model": model,
+            "messages": [{"role": "user", "content": SMOKE_INFERENCE_PROMPT}],
+            "max_tokens": 16,
+            "temperature": 0,
+        },
+        timeout=(15, 45),
     ))
-    model = discover_groq_model(key, str(env.get("GROQ_MODEL", "") or "").strip() or None)
-    return model, {"models_listed": len(response.json().get("data", []))}
+    payload = response.json() if callable(getattr(response, "json", None)) else {}
+    choices = payload.get("choices", []) if isinstance(payload, dict) else []
+    text = choices[0].get("message", {}).get("content", "") if choices else ""
+    if not str(text).strip():
+        raise ProviderCallError("validation", "Groq inference returned no text content.")
+    return model, {"inference": "real_generation", "prompt": "minimal_readiness_probe", "output_discarded": True}
 
 
 def _probe_cloudflare_image(destination: str | Path, session=requests, environ=None) -> tuple[str, dict[str, Any]]:
@@ -541,6 +576,9 @@ def live_smoke_probes(
         "publishing_connected": False,
         "secrets_exposed": False,
         "quota_introspection_available": False,
+        "excluded_optional_adapters": {
+            "agnes_video": "excluded_unverified_free_promotion",
+        },
     }
 
     def add(key: str, *, live: bool, reason: str | None = None,
@@ -548,8 +586,10 @@ def live_smoke_probes(
         if reason is not None:
             report["traces"].append(new_trace(key, skipped_reason=reason))
             return
+        if call is None:
+            raise ValueError(f"Live probe requires an operation for {key}; refuse phantom success.")
         try:
-            model, details = bounded_call(
+            (model, details), bounded_trace = bounded_call(
                 key, call, live=live, max_attempts=max_attempts,
                 base_delay=base_delay, sleep=sleep,
             )
@@ -561,8 +601,12 @@ def live_smoke_probes(
             return
         trace = new_trace(key, live=live)
         trace.update({
-            "status": "success", "model": model, "quota_state": "ok",
-            "details": details, "retry_count": 0,
+            "status": "success",
+            "model": model,
+            "quota_state": bounded_trace["quota_state"],
+            "retry_count": bounded_trace["retry_count"],
+            "latency_ms": bounded_trace["latency_ms"],
+            "details": details,
         })
         report["traces"].append(trace)
         if live:
@@ -583,10 +627,8 @@ def live_smoke_probes(
     add("edge_tts", live=True, call=lambda: _probe_edge_tts(folder / "smoke_voice.mp3"))
     add("ffmpeg_audio", live=True, call=lambda: _probe_ffmpeg_local(folder / "smoke_ambient.wav"))
 
-    agnes_available, agnes_reason = adapter_available("agnes_video", env)
-    add("agnes_video", live=agnes_available,
-        reason=None if agnes_available else f"optional_adapter_not_configured:{agnes_reason}",
-        call=None)
+    add("agnes_video", live=False,
+        reason="excluded_unverified_free_promotion")
     add("pixabay_photo", live=False, reason="stock_off_by_default")
     add("pixabay_video", live=False, reason="stock_off_by_default")
     add("commons_photo", live=False, reason="stock_off_by_default")
@@ -594,7 +636,101 @@ def live_smoke_probes(
     add("gemini_image", live=False, reason="paid_mode_excluded_from_free_only")
     add("telegram_review", live=False, reason="private_review_transport_not_probed")
     add("telegram_publish", live=False, reason="publishing_disabled_without_founder_authorisation")
+    report["simulated_fallback_paths"] = simulate_fallback_paths()
     return report
+
+
+def simulate_fallback_paths() -> dict[str, Any]:
+    """Controlled fallback evidence with injected failures; explicitly simulated.
+
+    Never touches a real provider or real quota. Demonstrates the same
+    run_with_fallback / bounded_call logic used by production.
+    """
+    env = {
+        "GEMINI_API_KEY": "simulated", "GROQ_API_KEY": "simulated",
+        "CLOUDFLARE_ACCOUNT_ID": "simulated", "CLOUDFLARE_API_TOKEN": "simulated",
+        "CLOUDFLARE_FREE_PLAN_CONFIRMED": "yes",
+        "ENABLE_CLOUDFLARE_IMAGE_GENERATION": "true",
+        "CLOUDFLARE_MAX_IMAGES_PER_RUN": "5",
+    }
+    scenarios: dict[str, Any] = {}
+
+    def record(name: str, capability: str, operations: dict[str, Callable[[], Any]],
+               *, chain: tuple[str, ...] | None = None,
+               expected: str) -> None:
+        try:
+            result, traces = run_with_fallback(
+                capability, operations, chain=chain, live=False, environ=env,
+                max_attempts=2, base_delay=0.0, sleep=lambda _: None,
+                clock=lambda: 0.0,
+            )
+            outcome = {"status": "success", "result": result, "traces": traces}
+        except ProviderExhaustedError as error:
+            outcome = {
+                "status": "exhausted",
+                "error": sanitize_diagnostic_text(error, 300),
+                "traces": getattr(error, "traces", []),
+            }
+        outcome["expected"] = expected
+        outcome["simulation_label"] = "simulated_fallback_paths_not_live_calls"
+        scenarios[name] = outcome
+
+    record(
+        "text_quota_exhaustion_to_groq", "text_author",
+        {
+            "gemini_text": lambda: (_ for _ in ()).throw(
+                ProviderCallError("quota_exhausted", "simulated daily quota exhausted")
+            ),
+            "groq_text": lambda: "simulated-groq-editorial-plan",
+        },
+        expected="gemini fails with quota_exhausted; groq succeeds; fallback_used=True",
+    )
+    record(
+        "image_outage_then_recovery", "image",
+        {
+            "cloudflare_klein": lambda: "simulated-klein-image",
+            "cloudflare_schnell": lambda: "simulated-schnell-image",
+        },
+        expected="primary succeeds on first attempt after no simulated failure",
+    )
+    record(
+        "image_outage_to_schnell", "image",
+        {
+            "cloudflare_klein": lambda: (_ for _ in ()).throw(
+                ProviderCallError("outage", "simulated 503 upstream outage")
+            ),
+            "cloudflare_schnell": lambda: "simulated-schnell-image",
+        },
+        expected="klein transient outage; schnell succeeds; fallback_used=True",
+    )
+    record(
+        "invalid_credential_stops_immediately", "text_author",
+        {
+            "gemini_text": lambda: (_ for _ in ()).throw(
+                ProviderCallError("invalid_credential", "simulated invalid api key")
+            ),
+            "groq_text": lambda: "should-never-run",
+        },
+        expected="terminal invalid_credential stops; no groq attempt",
+    )
+    record(
+        "all_providers_exhausted", "text_author",
+        {
+            "gemini_text": lambda: (_ for _ in ()).throw(
+                ProviderCallError("quota_exhausted", "simulated daily quota exhausted")
+            ),
+            "groq_text": lambda: (_ for _ in ()).throw(
+                ProviderCallError("rate_limited", "simulated rate limit")
+            ),
+        },
+        expected="ProviderExhaustedError; no paid fallback",
+    )
+    return {
+        "simulation_label": "simulated_fallback_paths_not_live_calls",
+        "live_calls": 0,
+        "secrets_exposed": False,
+        "scenarios": scenarios,
+    }
 
 
 def write_provider_report(report: dict[str, Any], path: str | Path) -> Path:

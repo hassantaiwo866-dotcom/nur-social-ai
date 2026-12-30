@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import requests
 
@@ -16,6 +16,7 @@ from provider_orchestrator import (
     new_trace,
     raise_for_provider_response,
     run_with_fallback,
+    simulate_fallback_paths,
 )
 
 
@@ -25,7 +26,9 @@ class ProviderOrchestratorTests(unittest.TestCase):
         self.assertEqual(CAPABILITY_ORDER["voice"], ("edge_tts",))
         self.assertEqual(CAPABILITY_ORDER["text_author"], ("gemini_text", "groq_text"))
         self.assertEqual(CAPABILITY_ORDER["image"], ("cloudflare_klein", "cloudflare_schnell"))
-        self.assertEqual(CAPABILITY_ORDER["motion"], ("agnes_video", "ffmpeg_motion"))
+        self.assertEqual(CAPABILITY_ORDER["motion"], ("ffmpeg_motion",))
+        self.assertTrue(ADAPTERS["agnes_video"]["excluded_from_free_chain"])
+        self.assertFalse(ADAPTERS["agnes_video"]["fallback_capable"])
         for chain in CAPABILITY_ORDER.values():
             for key in chain:
                 self.assertIn(key, ADAPTERS)
@@ -193,29 +196,103 @@ class ProviderOrchestratorTests(unittest.TestCase):
         from pathlib import Path
 
         session = Mock()
-        models = Mock(status_code=200)
+        models = Mock(status_code=200, text="{}")
         models.json.return_value = {
             "models": [{"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]}],
             "data": [{"id": "openai/gpt-oss-120b", "active": True}],
         }
+        generation = Mock(status_code=200, text="{}")
+        generation.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": "ready"}]}}],
+            "choices": [{"message": {"content": "ready"}}],
+        }
         session.get.return_value = models
+        session.post.return_value = generation
         env = {
             "GEMINI_API_KEY": "key", "GROQ_API_KEY": "key",
             "ENABLE_CLOUDFLARE_IMAGE_GENERATION": "false",
+            "CLOUDFLARE_FREE_PLAN_CONFIRMED": "yes",
+            "CLOUDFLARE_ACCOUNT_ID": "account", "CLOUDFLARE_API_TOKEN": "token",
         }
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory() as folder, \
+             patch("provider_orchestrator._probe_edge_tts", return_value=("en-GB-RyanNeural", {})), \
+             patch("provider_orchestrator._probe_ffmpeg_local", return_value=("local_ambient_sound", {})):
             report = live_smoke_probes(Path(folder), environ=env, session=session, sleep=lambda _: None)
         traces = {item["adapter"]: item for item in report["traces"]}
         self.assertEqual(traces["gemini_text"]["call_type"], "live")
+        self.assertEqual(traces["gemini_text"]["status"], "success")
+        self.assertEqual(traces["gemini_text"]["details"]["inference"], "real_generation")
         self.assertEqual(traces["groq_text"]["call_type"], "live")
+        self.assertEqual(traces["groq_text"]["status"], "success")
         self.assertEqual(traces["edge_tts"]["call_type"], "live")
         self.assertEqual(traces["ffmpeg_audio"]["call_type"], "live")
         self.assertEqual(traces["cloudflare_klein"]["call_type"], "skipped")
         self.assertEqual(traces["agnes_video"]["call_type"], "skipped")
+        self.assertEqual(traces["agnes_video"]["skipped_reason"], "excluded_unverified_free_promotion")
         self.assertEqual(traces["gemini_image"]["call_type"], "skipped")
         self.assertEqual(traces["telegram_publish"]["call_type"], "skipped")
         self.assertFalse(report["publishing_connected"])
         self.assertFalse(report["secrets_exposed"])
+        self.assertEqual(report["simulated_fallback_paths"]["live_calls"], 0)
+        self.assertEqual(report["simulated_fallback_paths"]["scenarios"]["text_quota_exhaustion_to_groq"]["status"], "success")
+        self.assertEqual(report["simulated_fallback_paths"]["scenarios"]["all_providers_exhausted"]["status"], "exhausted")
+
+    def test_text_probes_submit_real_inference_not_catalogue_only(self):
+        from provider_orchestrator import _probe_gemini_text, _probe_groq_text
+        session = Mock()
+        models = Mock(status_code=200, text="{}")
+        models.json.return_value = {
+            "models": [{"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]}],
+            "data": [{"id": "openai/gpt-oss-120b", "active": True}],
+        }
+        generation = Mock(status_code=200, text="{}")
+        generation.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": "ready"}]}}],
+            "choices": [{"message": {"content": "ready"}}],
+        }
+        session.get.return_value = models
+        session.post.return_value = generation
+        env = {"GEMINI_API_KEY": "key", "GROQ_API_KEY": "key"}
+        gemini_model, gemini_details = _probe_gemini_text(session=session, environ=env)
+        groq_model, groq_details = _probe_groq_text(session=session, environ=env)
+        self.assertEqual(gemini_model, "gemini-3.8-flash")
+        self.assertEqual(groq_model, "openai/gpt-oss-120b")
+        self.assertEqual(gemini_details["inference"], "real_generation")
+        self.assertEqual(groq_details["inference"], "real_generation")
+        self.assertEqual(session.post.call_count, 2)
+        self.assertIn(":generateContent", session.post.call_args_list[0].args[0])
+        self.assertIn("/chat/completions", session.post.call_args_list[1].args[0])
+        self.assertNotIn("ready", str(gemini_details) + str(groq_details))
+
+    def test_empty_inference_response_is_not_reported_as_success(self):
+        from provider_orchestrator import _probe_groq_text
+        session = Mock()
+        models = Mock(status_code=200, text="{}")
+        models.json.return_value = {"data": [{"id": "openai/gpt-oss-120b", "active": True}]}
+        empty = Mock(status_code=200, text="{}")
+        empty.json.return_value = {"choices": [{"message": {"content": ""}}]}
+        session.get.return_value = models
+        session.post.return_value = empty
+        with self.assertRaises(ProviderCallError) as caught:
+            _probe_groq_text(session=session, environ={"GROQ_API_KEY": "key"})
+        self.assertEqual(caught.exception.category, "validation")
+
+    def test_simulated_fallback_paths_are_labelled_and_preserve_failure_traces(self):
+        sim = simulate_fallback_paths()
+        self.assertEqual(sim["live_calls"], 0)
+        self.assertEqual(sim["simulation_label"], "simulated_fallback_paths_not_live_calls")
+        self.assertTrue(all(
+            trace["call_type"] == "mocked"
+            for scenario in sim["scenarios"].values()
+            for trace in scenario["traces"]
+        ))
+        quota = sim["scenarios"]["text_quota_exhaustion_to_groq"]
+        self.assertEqual([t["adapter"] for t in quota["traces"]], ["gemini_text", "groq_text"])
+        self.assertTrue(quota["traces"][1]["fallback_used"])
+        invalid = sim["scenarios"]["invalid_credential_stops_immediately"]
+        self.assertEqual(invalid["status"], "exhausted")
+        self.assertEqual([t["adapter"] for t in invalid["traces"]], ["gemini_text"])
+        self.assertEqual(invalid["traces"][0]["call_type"], "mocked")
 
 
 if __name__ == "__main__":
