@@ -25,7 +25,7 @@ class ResultsLedgerTests(unittest.TestCase):
         self.assertTrue(entry["rehearsal_day"])
 
     def test_invalid_metrics_and_unknown_platforms_rejected(self):
-        with self.assertRaisesRegex(ValueError, "finite non-negative"):
+        with self.assertRaisesRegex(ValueError, "whole number"):
             build_result_entry(topic="t", status="manual_publish_confirmed", published_on="2027-01-01", platforms=["instagram"], metrics={"views": -1})
         with self.assertRaisesRegex(ValueError, "Unsupported result platform"):
             build_result_entry(topic="t", status="manual_publish_confirmed", published_on="2027-01-01", platforms=["myspace"])
