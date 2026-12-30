@@ -435,6 +435,7 @@ def run_with_fallback(
     base_delay: float = 1.0,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
+    model_from_result: Callable[[Any], str | None] | None = None,
 ) -> tuple[Any, list[dict[str, Any]]]:
     """Execute an explicit free-only fallback chain for one capability.
 
@@ -477,6 +478,10 @@ def run_with_fallback(
                 raise exhausted from None
             continue
         trace["fallback_used"] = index > 0
+        if model_from_result is not None:
+            observed_model = model_from_result(result)
+            if observed_model:
+                trace["model"] = observed_model
         traces.append(trace)
         return result, traces
     exhausted = ProviderExhaustedError(
@@ -696,6 +701,8 @@ def live_smoke_probes(
                 },
                 live=True, environ=env, max_attempts=max_attempts,
                 base_delay=base_delay, sleep=sleep,
+                model_from_result=lambda value: value[0]
+                if isinstance(value, tuple) and len(value) == 2 else None,
             )
             chain_status = "success"
         except ProviderExhaustedError as error:

@@ -13,7 +13,7 @@ import time
 import urllib.parse
 import wave
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import edge_tts
 import requests
@@ -36,7 +36,7 @@ from production_reliability import (
     sanitize_diagnostic_text, checkpoint_valid, checkpoint_record,
 )
 from provider_orchestrator import (
-    bounded_call, classify_provider_error, new_trace, run_with_fallback,
+    classify_provider_error, new_trace, run_with_fallback,
     ProviderCallError, ProviderExhaustedError,
 )
 PROVIDER_TRACE: list[dict[str, Any]] = []
@@ -1258,7 +1258,14 @@ async def run_pipeline():
     save_run_manifest(manifest_path, run_manifest)
     print("1. Creating editorial plan...")
 
-    plan = generate_editorial_plan(brand, history)
+    try:
+        plan = generate_editorial_plan(brand, history)
+    except Exception:
+        # Preserve pre-failure provider evidence even before the asset workspace opens.
+        run_manifest["provider_trace"] = list(PROVIDER_TRACE)
+        run_manifest["secrets_exposed"] = False
+        save_run_manifest(manifest_path, run_manifest)
+        raise
     save_json(OUTPUT / "studio_storyboard.json", plan)
     editorial_quality = evaluate_editorial_plan(plan)
     if editorial_quality["score"] < 80:
@@ -1804,48 +1811,54 @@ def run_second_model_critique(plan: dict[str, Any], author_provider: str | None 
         if os.getenv("NUR_STRICT_AI_MEDIA","").strip().lower() in ("1","true","yes"):
             raise RuntimeError("Strict AI media mode requires an alternate configured editorial provider for independent critique.")
         return {"status":"unavailable","reason":"No alternate configured provider","human_review_required":True}
-    failures=[]
-    for name,call in candidates:
-        adapter_key = f"{name}_text"
-        try:
-            result, trace = bounded_call(adapter_key, call, live=True, max_attempts=2, base_delay=1.0)
-        except ProviderCallError as exc:
-            failures.append(f"{name}: {exc.category}: {sanitize_diagnostic_text(exc,220)}")
-            PROVIDER_TRACE.append({
-                **new_trace(adapter_key, live=True),
-                "capability": "text_critique", "status": "failure",
-                "quota_state": exc.category if exc.category in ("quota_exhausted", "rate_limited") else "unknown",
-                "sanitised_error": sanitize_diagnostic_text(exc, 300),
-                "author_provider": author_provider,
-            })
-            continue
+    rejection: EditorialCritiqueRejected | None = None
+
+    def checked_critique(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        nonlocal rejection
+        result = call()
         # Once a valid critique exists, its rejection is authoritative. Do not
         # ask another model until one agrees simply to obtain a pass.
-        result["status"]="completed"
-        result["author_provider"]=author_provider
-        PROVIDER_TRACE.append({
-            **new_trace(adapter_key, live=True),
-            "capability": "text_critique", "status": "success",
-            "model": result.get("model"), "quota_state": "ok",
-            "retry_count": trace["retry_count"], "latency_ms": trace["latency_ms"],
-            "quality_score": sum(result["criteria"].values()),
-            "author_provider": author_provider,
-        })
-        criteria=result["criteria"]
-        score=sum(criteria.values())
-        minimum=min(criteria.values())
-        result["quality_score"]=score
-        result["quality_max_score"]=30
-        result["quality_minimum"]=3
-        if not result["approved"] or result["blocking_issues"] or score<24 or minimum<3:
+        result["status"] = "completed"
+        result["author_provider"] = author_provider
+        criteria = result["criteria"]
+        score = sum(criteria.values())
+        minimum = min(criteria.values())
+        result["quality_score"] = score
+        result["quality_max_score"] = 30
+        result["quality_minimum"] = 3
+        if not result["approved"] or result["blocking_issues"] or score < 24 or minimum < 3:
             details = _format_critique_rejection(result, criteria, score, minimum)
-            raise EditorialCritiqueRejected(
+            rejection = EditorialCritiqueRejected(
                 "Independent editorial critique rejected content: "
                 + details
                 + "; requires at least 24/30 and no criterion below 3."
             )
+            raise ProviderCallError("policy", "editorial_critique_rejected") from None
         return result
-    raise RuntimeError("Independent editorial critique failed: "+" | ".join(failures))
+
+    operations = {
+        f"{name}_text": (lambda call=call: checked_critique(call))
+        for name, call in candidates
+    }
+    chain = tuple(f"{name}_text" for name, _ in candidates)
+    try:
+        result, traces = run_with_fallback(
+            "text_author", operations, chain=chain, live=True,
+            max_attempts=2, base_delay=1.0,
+        )
+        traces[-1].update({
+            "capability": "text_critique", "author_provider": author_provider,
+            "quality_score": result.get("quality_score"),
+        })
+        PROVIDER_TRACE.extend(traces)
+        return result
+    except ProviderExhaustedError as error:
+        PROVIDER_TRACE.extend(getattr(error, "traces", []))
+        if rejection is not None:
+            raise rejection from None
+        raise RuntimeError(
+            "Independent editorial critique failed: " + sanitize_diagnostic_text(error, 400)
+        ) from None
 
 
 if __name__ == "__main__":
