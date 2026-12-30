@@ -1141,13 +1141,18 @@ def run_qa(image_path, video_path, plan):
 
 
 def persistent_workspace():
-    """Use NUR_WORKDIR when resuming; otherwise use an ephemeral temp directory."""
+    """Use NUR_WORKDIR when resuming; otherwise use an ephemeral temp directory.
+
+    Returns (workspace_path, cleanup_handle) where cleanup_handle is None for a
+    persistent directory and a TemporaryDirectory for ephemeral runs.
+    """
     configured = os.getenv("NUR_WORKDIR", "").strip()
     if configured:
         folder = Path(configured)
         folder.mkdir(parents=True, exist_ok=True)
-        return folder, False
-    return tempfile.TemporaryDirectory(prefix="nur_media_"), True
+        return folder, None
+    handle = tempfile.TemporaryDirectory(prefix="nur_media_")
+    return Path(handle.name), handle
 
 
 async def run_pipeline():
@@ -1209,9 +1214,8 @@ async def run_pipeline():
     }
     save_run_manifest(manifest_path, run_manifest)
 
-    workspace, ephemeral = persistent_workspace()
+    temp, cleanup_handle = persistent_workspace()
     try:
-        temp = Path(workspace)
         checkpoint = temp / "checkpoint.json"
         inputs_digest = __import__("hashlib").sha256(
             json.dumps(plan, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
@@ -1222,7 +1226,7 @@ async def run_pipeline():
             "strict_ai_media": os.getenv("NUR_STRICT_AI_MEDIA", "").strip().lower() in ("1", "true", "yes"),
             "free_only": os.getenv("NUR_FREE_ONLY", "true").strip().lower() in ("1", "true", "yes"),
             "inputs_digest": inputs_digest,
-            "resumable_workspace": not ephemeral,
+            "resumable_workspace": cleanup_handle is None,
         }
         run_manifest["provider_trace"] = []
         run_manifest["review_state"] = "pending_human_review"
@@ -1619,8 +1623,8 @@ async def run_pipeline():
         print(f"Video: {video_path}")
         print("Manual review is required before publishing.")
     finally:
-        if ephemeral:
-            shutil.rmtree(workspace, ignore_errors=True)
+        if cleanup_handle is not None:
+            cleanup_handle.cleanup()
 
 
 def critique_with_gemini(plan: dict[str, Any], api_key: str, preferred: str | None = None) -> dict[str, Any]:
