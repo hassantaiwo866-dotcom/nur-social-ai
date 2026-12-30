@@ -48,12 +48,15 @@ def strict_environment_checklist(environ: dict[str, Any]) -> dict[str, Any]:
         name: str(environ.get(name) or "").strip().lower() == value
         for name, value in expected.items()
     }
+    credentials = {
+        name: present[name]
+        for name in ("GEMINI_API_KEY", "GROQ_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN")
+    }
+    ready = all(credentials.values()) and all(settings.values())
     return {
-        "credentials_present": {
-            name: present[name]
-            for name in ("GEMINI_API_KEY", "GROQ_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN")
-        },
+        "credentials_present": credentials,
         "expected_settings": settings,
+        "ready_for_strict_ai_run": ready,
         "secrets_exposed": False,
         "publishing_connected": False,
     }
@@ -134,6 +137,8 @@ def run_rehearsal(day: int, *, plan: dict[str, Any],
     }
     if day == 1:
         report["checks"]["environment"] = strict_environment_checklist(environ or {})
+        if not report["checks"]["environment"]["ready_for_strict_ai_run"]:
+            report["status"] = "attention_required"
         report["checks"]["schedule"] = planned_schedule(validated)
         report["checks"]["manual_packaging"] = {
             platform: prepare_platform_package(package or {

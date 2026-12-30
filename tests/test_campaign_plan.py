@@ -37,6 +37,36 @@ class CampaignPlanTests(unittest.TestCase):
         self.assertTrue(brief["human_review_required"])
         self.assertFalse(brief["publishing_connected"])
 
+    def test_start_date_is_required_and_calendar_dates_are_derived(self):
+        plan = make_template("2027-01-01")
+        self.assertEqual(plan["days"][0]["scheduled_date"], "2027-01-01")
+        self.assertEqual(plan["days"][1]["scheduled_date"], "2027-01-02")
+        self.assertEqual(plan["days"][29]["scheduled_date"], "2027-01-30")
+        missing = copy.deepcopy(plan)
+        missing.pop("start_date")
+        with self.assertRaisesRegex(ValueError, "start_date is required"):
+            validate_campaign_plan(missing)
+        mismatched = copy.deepcopy(plan)
+        mismatched["days"][3]["scheduled_date"] = "2027-01-06"
+        with self.assertRaisesRegex(ValueError, "must match the campaign start date"):
+            validate_campaign_plan(mismatched)
+
+    def test_rejects_non_text_campaign_copy_mapping_values(self):
+        plan = make_template()
+        plan["days"][0]["copy"] = {"caption": 123}
+        with self.assertRaisesRegex(ValueError, "copy must be text"):
+            validate_campaign_plan(plan)
+
+    def test_rejects_non_string_pillar_and_platform_entries_cleanly(self):
+        plan = make_template()
+        plan["days"][0]["pillar"] = []
+        with self.assertRaisesRegex(ValueError, "unknown pillar"):
+            validate_campaign_plan(plan)
+        plan = make_template()
+        plan["days"][0]["platforms"] = ["instagram", None]
+        with self.assertRaisesRegex(ValueError, "platform names"):
+            validate_campaign_plan(plan)
+
     def test_rejects_wrong_day_count_or_duplicates(self):
         plan = make_template()
         broken = copy.deepcopy(plan)

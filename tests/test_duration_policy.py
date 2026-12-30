@@ -49,6 +49,12 @@ class DurationPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite positive"):
             plan_voice_tempo([5.0] * 4, float("nan"))
 
+    def test_apply_voice_tempo_rejects_unplanned_speed_ranges(self):
+        for tempo in (0.89, 1.2501, float("nan"), float("inf")):
+            with self.subTest(tempo=tempo):
+                with self.assertRaisesRegex(ValueError, "Voice tempo must be"):
+                    apply_voice_tempo("input.mp3", "output.mp3", tempo)
+
     @patch("duration_policy.subprocess.run")
     def test_apply_voice_tempo_uses_ffmpeg_atempo(self, run):
         run.return_value.returncode = 0
