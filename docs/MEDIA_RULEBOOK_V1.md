@@ -18,9 +18,10 @@ The first-audience assumptions are adults aged 18–35, Nigeria, English, Instag
 - Human review has six 1–5 criteria, 24/30 minimum, no criterion below 3, hard-rule confirmation, AI-disclosure confirmation, four role-specific check groups and rejection/revision reasons.
 - `review_submission.py` validates a supplied JSON review and records the verdict in the private package. This is a command-line process, not an in-Studio review interface.
 - Technical visual checks cover file integrity, portrait dimensions/resolution, 20–30 second duration and extreme exposure. They do not reliably detect fused fingers, warped screens, face/wardrobe drift, unsafe context or story-to-image mismatch.
-- `duration_policy.py` measures generated narration and applies bounded `atempo` (≤1.25×) so the joined export stays within 20–30 seconds without clipping speech. Scripts that cannot fit inside that bound fail closed with a rewrite request.
+- `duration_policy.py` measures generated narration and applies bounded `atempo` (0.90×–1.25×) so the joined export stays within 20–30 seconds without clipping speech. The audio transform enforces the same tempo bounds independently of the planner; scripts that cannot fit inside that bound fail closed with a rewrite request.
 - `campaign_plan.py` imports and validates a 30-day calendar against rulebook pillar shares, post types, platforms, dates and copy gates. It is offline and creates no scheduled jobs.
-- `platform_packaging.py` prepares manual handoff drafts for TikTok, Instagram, YouTube Shorts, Facebook, LinkedIn and Reddit, including caption limits, hashtag caps, AI-disclosure text and safe-zone notes. Reddit is always manual, with no API posting or automation.
+- `platform_packaging.py` prepares manual handoff drafts for TikTok, Instagram, YouTube Shorts, Facebook, LinkedIn and Reddit, including caption limits, hashtag caps, AI-disclosure text and safe-zone notes. Caption limits include appended hashtags; Reddit remains text-first with zero hashtags and always manual, with no API posting or automation.
+- `results_ledger.py` accepts whole-number, non-negative operator metrics only. A confirmed publication requires a canonical publication date and at least one platform; unpublished/failed rows cannot carry publication dates or metrics.
 - Private review package only. No social publishing or scheduling is connected.
 
 ## Current production constraints
