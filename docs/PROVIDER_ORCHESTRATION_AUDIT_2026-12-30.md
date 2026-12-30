@@ -76,3 +76,25 @@ No provider smoke report or production media artifact was attached to this CI ru
 **Not accepted yet.** The provider registry is a useful foundation and the CI result is positive, but real inference, live image proof, fallback integration, and production-path telemetry remain unproven.
 
 This is a targeted audit, not a request to rewrite the system. Lane B should address the P0 findings first, then P1 integration and reporting. Preserve free-only operation, no paid fallback, human review and founder-controlled publishing.
+
+
+## 6. Follow-up review — resumability and voice retries (30 December 2026)
+
+Implementation branch advanced to `72b1c42d5389cf20a5b901b2cda2891f4c36ee7b`. CI run `52795104397` completed successfully; job `python-checks` passed compilation and the complete unit suite.
+
+New implementation reviewed:
+- Persistent workspace can be configured with `NUR_WORKDIR`; otherwise temporary workspace is used.
+- Image and voice artifacts have SHA-256/input-digest checkpoint records and can be reused when both match.
+- Edge TTS now has bounded retry for rate-limit/outage errors and sanitised trace records.
+- Diagnostic sanitisation covers the Edge TTS subscription-key header/query form.
+- New tests cover checkpoint tampering/corruption, retry and exhaustion, and key redaction.
+
+Additional acceptance notes:
+- This is a useful resilience improvement, but the latest CI is still unit/compile evidence only; no live Edge TTS call or resumed real production run is attached.
+- The checkpoint input digest currently hashes the editorial plan only. It should also account for relevant generation configuration/model selection and stage/prompt version, otherwise changing provider/model/settings while retaining the same plan may reuse old assets.
+- `provider_trace` is assembled near successful pipeline completion. Failure manifests should preserve the provider trace collected before the failure, rather than losing useful diagnostic evidence.
+- Resume currently demonstrates image/voice artifact reuse in code; a real interrupted-run/resume test is still required. Verify the workspace path and checkpoint survive the chosen execution environment and that output manifest identifies reused artifacts.
+- The provider orchestrator remains imported only for error classification in the generator. The production generator still does not route text/image/motion calls through its fallback registry. The earlier P0/P1 findings remain open.
+- No evidence yet that the actual 30-day plan is imported and run end-to-end, or that the Studio review actions and platform output formats are integrated.
+
+Acceptance remains **not granted**. Current positive evidence: successful CI run `52795104397` and the newly added unit coverage. Current missing evidence: real free-provider calls, integrated runtime fallback, real resume, full campaign run and human-review lifecycle.
