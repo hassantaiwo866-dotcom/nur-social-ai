@@ -10,6 +10,9 @@ paid services, create scheduled jobs, publish, or certify visual quality.
   marked `attention_required` unless all four credential names are present and
   every expected strict/free setting matches; placeholder values only exercise
   the offline harness and do not prove that credentials work.
+- `campaign_plan.py` requires a valid start date and derives all 30 calendar
+  dates from that date. Supplied per-day dates must match the derived day offset;
+  gaps, shifted dates and non-text copy-map values are rejected.
 - `planned_schedule` renders the validated 30-day calendar with human review
   required on every day and `scheduling_connected: False`. The existing cron
   expression in `nur_schedule.yml` (`0 9 * * 1,3,5`) is not changed.
