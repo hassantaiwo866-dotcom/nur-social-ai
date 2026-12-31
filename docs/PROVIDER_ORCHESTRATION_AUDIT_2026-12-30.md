@@ -158,3 +158,35 @@ Next handoff to Lane B:
 4. Preserve no-paid-services, approval-before-publishing and manual Reddit constraints.
 
 Deadline status at 17:52 on 31 December: the live resume capability is now proven, but the requested whole-system delivery remains unproven. Report the remaining scope plainly and do not equate successful resume proof plus unit tests with completion.
+
+
+## 9. Evidence refresh — 31 December 2026
+
+This refresh supersedes the earlier statement in Section 8 that the real resume workflow had not yet been run. The new evidence is narrow and does not close the remaining provider gaps.
+
+- Exact Lane B commit: `57bab0130cf50e54d4c1551224e99e47c6b9ece6`.
+- Python checks run `52995807096`: success (compile-all and complete unit-test suite).
+- Resume workflow run `52995829702`: `resume-proof` passed the real strict-AI interrupt/checkpoint/resume step and uploaded artifact `nur-resume-proof-82`, ID `18343106407`, SHA-256 `306da531c7eadf45e0c815a3817d74bb9deed25406a353f83cc5b8605a2edcdf`.
+- In that same workflow run, `provider-smoke`, `studio-production`, `review-lifecycle`, `learning-evidence`, `integration-evidence` and `generate-media` were skipped. No acceptance is inferred for skipped jobs.
+- The telemetry fix now counts only Cloudflare `ai_generated_image` attributions and excludes derived reference thumbnails. Regression test and CI passed.
+- A separate Cloudflare smoke attempt returned HTTP 429. Treat this as a rate-limit event, not a successful image-generation proof. Do not issue rapid retries or raise the five-image ceiling.
+
+### Revised provider acceptance
+
+| Capability/provider | Current evidence | Acceptance |
+|---|---|---|
+| Gemini text | Adapter and catalogue discovery exist; catalogue discovery is not inference | Real prompt/inference proof still required |
+| Groq text | Prior real critique was recorded in the Day 1 production artifact; latest provider matrix not run | Narrow historical evidence only; current dedicated smoke still required |
+| Cloudflare FLUX.2 Klein | Historical Day 1 strict-AI generation succeeded; later smoke returned 429 | Historical success does not establish current quota; latest smoke not accepted |
+| Cloudflare FLUX.1 Schnell | Adapter exists as legacy callable route; not automatic fallback in the current declared capability order | Not accepted as exercised fallback |
+| Agnes Video 2.5 Flash | Optional adapter exists; current $0 access/account quota not independently confirmed; excluded from free-only chain | Excluded pending verified zero-cost access |
+| Edge TTS | Used in historical Day 1 run; bounded retry and sanitisation are unit-tested | Historical live use; current dedicated provider smoke still required |
+| FFmpeg motion/audio | Used in historical production; deterministic local path | Accepted only as still-image motion/audio assembly, not AI video |
+| Telegram review | Adapter exists; transport not independently smoke-tested in current run | Not accepted as live review delivery |
+| Telegram publishing | Explicitly gated transport exists | Not authorised/connected as public social publishing |
+
+### Runtime integration caution
+
+The presence of `provider_orchestrator.py` and mocked fallback tests must not be read as proof that every production generator stage routes through the orchestrator. Inspect the exact author, critic, image and motion call sites in `nur_generator.py` before accepting unified runtime fallback. Fallback must remain capability-scoped, bounded and free-only; no image provider may be substituted for text, no paid Gemini image route may enter the strict chain, and no unverified Agnes promotion may be treated as free.
+
+For the current full requirement matrix and ordered next actions, see `docs/FULL_SYSTEM_READINESS_2026-12-31.md` Section 9.
