@@ -172,3 +172,53 @@ Applications are separate founder/account-owner actions. Do not claim applicatio
 ## 8. Change control
 
 Any scope reduction, new provider, paid dependency, publishing permission, change to privacy defaults or deadline change requires explicit founder approval. If the deadline becomes impossible, report it immediately with the blocked requirement, evidence, remaining work and safest reduced scope. Never conceal a miss by relabelling a partial implementation as complete.
+
+
+## 9. Evidence refresh — 31 December 2026
+
+This section supersedes earlier checklist assumptions where newer exact-head evidence is listed. It does not change the acceptance scope.
+
+### PR #49 remediation
+- PR #49 head: `e3dba83ec094ccdab45b028fafb1d50a6668b9b8`.
+- PR event CI run `52791611543`: completed successfully. The `python-checks` job passed source compilation and the complete unit-test suite.
+- The reviewed patch hardens the 30-day calendar/date validation, platform caption limits (including Reddit's zero-hashtag rule), strict-environment readiness reporting, publication ledger validation, and bounded voice tempo. Regression tests and related documentation were included.
+- PR #49 remains open and draft. Its latest reported CI is green; merge/integration still requires the founder's explicit decision and a branch-ancestry check. Do not assume this PR's green run validates Lane B's separate implementation branch.
+
+### Coordination documentation
+- PR #50 head: `4999db5eecfdfa131eca5428c80589a9f3935aba`.
+- PR event CI run `53003419604`: completed successfully; compile and complete unit-test steps passed. PR #50 remains open and draft and contains coordination documentation only.
+
+### Lane B resume and telemetry evidence
+- Implementation commit reviewed: `57bab0130cf50e54d4c1551224e99e47c6b9ece6`.
+- Python checks run `52995807096`: successful compile-all and complete unit-test suite.
+- Resume workflow run `52995829702`: the `resume-proof` job passed its real strict-AI interrupt/checkpoint/resume step and uploaded private artifact `nur-resume-proof-82` (artifact ID `18343106407`, SHA-256 `306da531c7eadf45e0c815a3817d74bb9deed25406a353f83cc5b8605a2edcdf`).
+- The same run skipped `generate-media`, `provider-smoke`, `studio-production`, `review-lifecycle`, `learning-evidence` and `integration-evidence`. None of those skipped jobs is accepted as passed.
+- The commit's telemetry correction counts only actual Cloudflare `ai_generated_image` attributions and excludes derived character-reference thumbnails; its regression test is CI-verified.
+
+### Current acceptance matrix
+
+| Requirement | Status | Evidence / remaining gate |
+|---|---|---|
+| PR #49 remediation | CI passed; draft | Exact PR-head CI passed; integration/merge not authorised. |
+| PR #50 coordination docs | CI passed; draft | Docs-only PR; merge decision outstanding. |
+| Persistent checkpoint/resume | Accepted narrowly | Real interrupt/resume proof above. |
+| Python compile/unit suite | Passed on cited commits | Does not prove live provider or full-system operation. |
+| Provider live calls and fallback | Not accepted as a complete matrix | Dedicated provider-smoke job skipped in latest resume run; Cloudflare previously returned HTTP 429 in a separate smoke attempt. |
+| One integrated end-to-end production run | Not accepted | Latest resume run skipped Studio production and integration evidence. |
+| Actual 30-day campaign import and production | Not accepted end-to-end | Validator exists; actual user plan must be imported and run with a coverage report. |
+| Approve / request changes / reject / regeneration | Not accepted end-to-end | CLI review validation exists; real lifecycle job skipped; embedded Studio review is not documented as complete. |
+| Six platform packages | Partial/manual handoff | Copy packaging exists; platform-native publishing is not connected. |
+| Carousel and poster renderers | Not accepted as complete renderers | Rulebook states these are specifications; the video poster reuses an existing scene image. |
+| Scheduling and retry queue | Not implemented as a connected scheduler | Planned calendar is offline; no connected scheduling/publishing queue. |
+| Results and learning | Partial, operator-entered | Ledger and advisory summary exist; no analytics API integration; learning evidence job skipped. |
+| Public publishing | Disabled / manual handoff | Human approval and separate explicit publish action required; Reddit always manual. |
+
+### Next implementation sequence
+1. Resolve PR #49 integration only after founder approval; confirm the implementation branch ancestry and preserve all worktrees.
+2. Run the dedicated live provider smoke for the providers retained in the free-only configuration. Record live inference, model IDs, free-account confirmation and failure/fallback behaviour. Treat Cloudflare 429 as rate-limited; do not retry aggressively or increase quotas. Agnes remains excluded until $0 access is confirmed in the authenticated account.
+3. Run one coherent Studio production from the actual 30-day plan, with strict free-only settings, and inspect the private artifact on a phone.
+4. Complete and prove approve, request-changes with targeted regeneration, and reject without automatic regeneration.
+5. Produce actual poster and carousel files plus all six manual platform handoffs; preserve Reddit manual-only.
+6. Verify the private schedule/retry queue and results-learning loop with real or clearly labelled synthetic test data. Keep public publishing disabled unless separately authorised.
+
+The 31 December target date is now the evidence cut-off, not a claim that the whole system shipped. Report remaining work honestly; do not relabel partial completion as full-system readiness.
