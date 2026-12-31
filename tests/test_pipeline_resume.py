@@ -109,6 +109,18 @@ class PipelineResumeTests(unittest.TestCase):
         with patch("nur_generator.PROMPT_VERSION", generator.PROMPT_VERSION + 1):
             self.assertNotEqual(first, generator.compute_inputs_digest(base, config))
 
+    def test_image_usage_excludes_derived_character_reference_thumbnail(self):
+        attributions = [
+            {"provider": "Cloudflare Workers AI", "media_type": "ai_generated_image"},
+            {"provider": "Cloudflare Workers AI", "media_type": "character_reference"},
+            *({"provider": "Cloudflare Workers AI", "media_type": "ai_generated_image"}
+              for _ in range(4)),
+        ]
+        usage = generator.image_usage_summary(
+            ["character_reference_raw", "scene_0"], attributions, 5,
+        )
+        self.assertEqual(usage, {"images_generated": 3, "images_reused": 2, "per_run_cap": 5})
+
     def test_diagnostic_sanitizer_redacts_subscription_key(self):
         message = "wss://api.msedgeservices.com/tts?Ocp-Apim-Subscription-Key=ABCDEF1234567890&ConnectionId=x"
         cleaned = sanitize_diagnostic_text(message)

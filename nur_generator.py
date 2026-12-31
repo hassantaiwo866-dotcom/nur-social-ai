@@ -870,6 +870,25 @@ def compute_inputs_digest(plan: dict[str, Any], generation_config: dict[str, Any
     ).hexdigest()[:32]
 
 
+def image_usage_summary(reused_artifacts: list[str], asset_attributions: list[dict[str, Any]],
+                        cap: int) -> dict[str, int]:
+    """Count only actual generated Cloudflare images, excluding derived thumbnails."""
+    cloudflare_reused = sum(
+        1 for item in reused_artifacts
+        if item == "character_reference_raw" or item.startswith("scene_")
+    )
+    cloudflare_generated = sum(
+        1 for item in asset_attributions
+        if item.get("provider") == "Cloudflare Workers AI"
+        and item.get("media_type") == "ai_generated_image"
+    )
+    return {
+        "images_generated": max(0, cloudflare_generated - cloudflare_reused),
+        "images_reused": cloudflare_reused,
+        "per_run_cap": cap,
+    }
+
+
 async def make_voiceover(text, destination, *, attempts=VOICEOVER_ATTEMPTS,
                          base_delay=VOICEOVER_BASE_DELAY, sleep=asyncio.sleep):
     """Synthesise narration on free Edge TTS with bounded retry on 429/outages."""
@@ -1716,18 +1735,10 @@ async def run_pipeline():
         update_stage(run_manifest, "package_metadata", "completed")
         run_manifest["outputs"]["package_metadata"] = str(OUTPUT / "latest_post.json")
         run_manifest["reused_artifacts"] = reused_artifacts
-        cloudflare_reused = sum(
-            1 for item in reused_artifacts
-            if item == "character_reference_raw" or item.startswith("scene_")
+        run_manifest["image_usage"] = image_usage_summary(
+            reused_artifacts, ASSET_ATTRIBUTIONS,
+            int(os.getenv("CLOUDFLARE_MAX_IMAGES_PER_RUN", "5")),
         )
-        cloudflare_attributed = sum(
-            1 for item in ASSET_ATTRIBUTIONS if item.get("provider") == "Cloudflare Workers AI"
-        )
-        run_manifest["image_usage"] = {
-            "images_generated": max(0, cloudflare_attributed - cloudflare_reused),
-            "images_reused": cloudflare_reused,
-            "per_run_cap": int(os.getenv("CLOUDFLARE_MAX_IMAGES_PER_RUN", "5")),
-        }
         run_manifest["status"] = "completed"
         run_manifest["updated_at"] = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
         save_run_manifest(manifest_path, run_manifest)
