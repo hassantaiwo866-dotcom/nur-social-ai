@@ -450,6 +450,34 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Run explicit targeted regeneration evidence
+        if: ${{ matrix.decision == 'needs_revision' }}
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          Path('output/evidence/review_needs_revision/confirmation.json').write_text(
+              json.dumps({
+                  "explicit_user_request": True,
+                  "reason": "Evidence run: regenerate captions, overlays and format exports from the recorded revision request; do not call live visual providers without a checkpoint.",
+                  "requested_by": "operator-evidence-dispatch",
+              }, indent=2), encoding='utf-8')
+          PY
+          python regeneration_workflow.py \
+            --package output/evidence/review_needs_revision/latest_post.json \
+            --request output/evidence/review_needs_revision/regeneration_or_audit.json \
+            --output-dir output/evidence/review_needs_revision/versions \
+            --confirmation output/evidence/review_needs_revision/confirmation.json
+
+      - name: Upload targeted regeneration evidence
+        if: ${{ always() && matrix.decision == 'needs_revision' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: nur-regeneration-evidence-${{ github.run_number }}
+          path: output/evidence/review_needs_revision/versions/
+          if-no-files-found: warn
+          retention-days: 7
+
   learning-evidence:
     permissions:
       contents: read
