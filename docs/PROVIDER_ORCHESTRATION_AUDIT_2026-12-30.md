@@ -129,3 +129,32 @@ Immediate Lane B priorities:
 5. Open an implementation PR against the documented base when the branch is ready for review; do not merge PR #49 or #50 blindly.
 
 Deadline assessment at this review: a fully integrated system with all requested format renderers, real provider proofs, review lifecycle, schedule/retry and learning loop by tomorrow night is at high risk. A complete private production workflow with validated campaign import, review/regeneration, video and manual handoff is the safer fallback target. Platform API approvals remain outside the deadline guarantee.
+
+
+## 8. Follow-up review — 17:52 Nigeria time, 31 December 2026
+
+Lane B reports and GitHub confirms the final telemetry correction at commit `57bab0130cf50e54d4c1551224e99e47c6b9ece6`:
+- Change: image usage counts only Cloudflare `ai_generated_image` attributions and excludes the derived character-reference thumbnail.
+- Added regression test: `test_image_usage_excludes_derived_character_reference_thumbnail`.
+- CI run `52995807096`: completed successfully. Job `python-checks` passed both compile-all and complete unit test suite. Lane B reports 312 tests locally; the GitHub job confirms the suite passed but the job summary does not expose the count.
+
+Live resume evidence independently confirmed:
+- Workflow run `52995829702`: `resume-proof` job completed successfully.
+- Artifact `nur-resume-proof-82`, ID `18343106407`, 10,595,058 bytes, SHA-256 `306da531c7eadf45e0c815a3817d74bb9deed25406a353f83cc5b8605a2edcdf`.
+- Artifact was generated from exact source commit `57bab0130cf50e54d4c1551224e99e47c6b9ece6`.
+- The job ran the real strict-AI interrupt/checkpoint/resume verification and completed the proof upload step.
+- In this workflow dispatch, `generate-media`, `provider-smoke`, `studio-production`, `review-lifecycle`, `learning-evidence` and `integration-evidence` jobs were skipped. Therefore this is valid evidence for the resume proof only, not full-system acceptance or separate provider-smoke acceptance.
+
+Lane A acceptance update:
+- Real interrupted-run/resume proof: **accepted for this narrow capability**.
+- Telemetry accounting regression fix: **CI-verified**.
+- Full provider orchestration and fallback across all required capabilities: **still not accepted** without the separate live provider-smoke and integrated runtime evidence.
+- Full system requirements (campaign import, review/regeneration, all platform formats, scheduling/retry, publishing gate and learning loop): **not accepted** on this evidence.
+
+Next handoff to Lane B:
+1. Attach or summarise the redacted contents of artifact `18343106407` and report exact provider/model, reused artifact count and QA outcome.
+2. Run the dedicated provider-smoke workflow; report real inference calls and Cloudflare 429 as rate-limited, not as a successful generation. Do not immediately retry or increase image quota; respect the free limit and use the approved fallback policy.
+3. Prioritise the end-to-end Studio production/review lifecycle and campaign import, then actual poster/carousel output, scheduling/retry and learning evidence. Each needs its own run evidence; skipped jobs do not count as passed.
+4. Preserve no-paid-services, approval-before-publishing and manual Reddit constraints.
+
+Deadline status at 17:52 on 31 December: the live resume capability is now proven, but the requested whole-system delivery remains unproven. Report the remaining scope plainly and do not equate successful resume proof plus unit tests with completion.
