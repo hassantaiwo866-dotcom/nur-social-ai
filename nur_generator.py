@@ -1382,9 +1382,13 @@ async def run_pipeline():
                             raw_reference, width=512, height=512,
                         ),
                     }
-                    _, reference_traces = run_with_fallback(
-                        "image", reference_ops, chain=("cloudflare_klein",), live=True,
-                    )
+                    try:
+                        _, reference_traces = run_with_fallback(
+                            "image", reference_ops, chain=("cloudflare_klein",), live=True,
+                        )
+                    except (ProviderExhaustedError, ProviderCallError) as exc:
+                        PROVIDER_TRACE.extend(getattr(exc, "traces", []))
+                        raise
                     PROVIDER_TRACE.extend(reference_traces)
                     checkpoint_record(checkpoint, "character_reference_raw", raw_reference, inputs_digest=inputs_digest)
                 character_reference = make_reference_thumbnail(raw_reference, temp / "character_reference.jpg")
@@ -1399,6 +1403,7 @@ async def run_pipeline():
                     "reference_dimensions":"under_512x512", "review_required":True,
                 })
             except Exception as exc:
+                PROVIDER_TRACE.extend(getattr(exc, "traces", []))
                 if strict_ai:
                     raise RuntimeError("Strict AI media mode could not create the character reference; stopping without fallback.") from None
                 print(f"Character reference generation unavailable; using original illustrated fallback: {type(exc).__name__}: {sanitize_diagnostic_text(exc, 180)}")
